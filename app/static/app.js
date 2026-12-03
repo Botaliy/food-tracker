@@ -278,7 +278,7 @@ function renderAuth(error = "") {
 // ---------- day view ----------
 
 async function loadDay() {
-  leaveProfileHash();
+  leaveScreenHash();
   showTabs("day");
   showSkeleton("day");
   state.view = "day";
@@ -402,6 +402,9 @@ function topbar(title, subtitle, buttons, back = "") {
     <div class="row tight">${buttons}</div>
   </header>`;
 }
+// The four tab screens carry the way to the profile on the right of their header.
+const profileButton = () => `<button class="icon profile-btn" data-act="profile" aria-label="Профиль">${ICONS.user}</button>`;
+const tabTop = (title, subtitle, buttons = "") => topbar(title, subtitle, buttons + profileButton());
 
 // Grey blocks shaped like the screen that is loading, instead of a "Loading…" line.
 function skeleton(kind) {
@@ -412,6 +415,7 @@ function skeleton(kind) {
     reports: `${b(40)}<div class="sk-row">${b(84)}${b(84)}${b(84)}</div>${b(220, ";border-radius:var(--radius)")}${b(180, ";border-radius:var(--radius)")}`,
     coach: `<div class="sk-chat">${b(64, ";width:78%")}${b(44, ";width:55%;align-self:flex-end")}${b(88, ";width:82%")}</div>`,
     profile: `${b(300, ";border-radius:var(--radius)")}${b(56, ";border-radius:var(--radius);margin-top:12px")}`,
+    training: `${b(220, ";border-radius:var(--radius)")}<div class="sk-row sk-row2">${b(64)}${b(64)}</div>${b(16, ";width:40%;margin:22px 4px 10px")}${b(64)}${b(64)}`,
     workout: `${b(220, ";border-radius:var(--radius)")}${b(64, ";border-radius:var(--radius)")}${b(64, ";border-radius:var(--radius)")}`,
   }[kind] || "";
   return `<div class="sk" aria-busy="true" aria-label="Загрузка">${head}${body}</div>`;
@@ -429,25 +433,27 @@ function showTabs(active) {
   const tab = (id, icon, label) => `<button data-tab="${id}" class="${active === id ? "on" : ""}">${icon}<span>${label}</span></button>`;
   tabbar.innerHTML = `
     ${tab("day", ICONS.diary, "Дневник")}
-    ${tab("reports", ICONS.chart, "Отчёты")}
+    ${tab("training", ICONS.dumbbell, "Тренировки")}
     <button data-tab="add" class="add" aria-label="Добавить еду">${ICONS.plus}</button>
-    ${tab("coach", ICONS.chat, "Коуч")}
-    ${tab("profile", ICONS.user, "Профиль")}`;
+    ${tab("reports", ICONS.chart, "Отчёты")}
+    ${tab("coach", ICONS.chat, "Коуч")}`;
   tabbar.hidden = false;
 }
 tabbar.addEventListener("click", (e) => {
   const tab = e.target.closest("[data-tab]")?.dataset.tab;
   if (tab === "add") openAdd();
   else if (tab === "day") { state.day = isoDate(new Date()); loadDay(); }
+  else if (tab === "training") loadTraining();
   else if (tab === "reports") loadStats();
   else if (tab === "coach") loadCoach();
-  else if (tab === "profile") loadProfileView();
 });
 
 // Re-render whatever screen is open after something changed underneath it.
 function refreshView() {
   if (state.view === "workout") return renderWorkout();
   if (state.view === "reports") return loadStats();
+  if (state.view === "training") return loadTraining();
+  if (state.view === "coach") return loadCoach();
   if (state.view === "profile") return loadProfileView(state.profileSection);
   if (state.view === "onboarding") return renderOnboarding(state.onboardingStep + 1);
   return loadDay();
@@ -470,7 +476,8 @@ function renderDay() {
     ${topbar(sameWeekday ? d.toLocaleDateString("ru-RU", { day: "numeric", month: "long" }) : label,
       d.toLocaleDateString("ru-RU", sameWeekday ? { weekday: "long" } : { weekday: "long", day: "numeric", month: "long" }),
       `<button class="icon" data-act="prev" aria-label="Предыдущий день">${ICONS.left}</button>
-       <button class="icon" data-act="next" aria-label="Следующий день" ${isToday ? "disabled" : ""}>${ICONS.right}</button>`)}
+       <button class="icon" data-act="next" aria-label="Следующий день" ${isToday ? "disabled" : ""}>${ICONS.right}</button>
+       ${profileButton()}`)}
     ${isToday ? workoutBanner() : ""}
     <div class="card summary">
       <div class="sum-main">
@@ -810,7 +817,7 @@ async function deleteWorkout(id) {
   try {
     await api(`/api/workouts/${id}`, { method: "DELETE" });
     if (wkLoad()?.id === id) wkDrop();
-    loadDay();
+    if (state.view === "training") loadTraining(); else loadDay();
     return true;
   } catch (err) { toast(err.message); return false; }
 }
@@ -1001,8 +1008,10 @@ app.addEventListener("click", (e) => {
     openMeasureChart(e.target.closest("[data-kind]").dataset.kind);
   } else if (act === "add") {
     openAdd();
-  } else if (act === "settings") {
-    loadProfileView();
+  } else if (act === "profile" || act === "settings") {
+    openProfile();
+  } else if (act === "profile-exit") {
+    profileExit();
   } else if (mealEl) {
     const meal = state.dayData.meals.find((m) => m.id === Number(mealEl.dataset.meal));
     if (meal) openEditor({ id: meal.id, title: meal.title, eaten_at: meal.eaten_at, photo: meal.photo, items: meal.items.map((i) => ({ ...i, options: [] })), comment: "" });
@@ -1026,22 +1035,20 @@ const plural = (n, one, few, many) => {
 };
 
 async function loadStats() {
-  leaveProfileHash();
+  leaveScreenHash();
   showTabs("reports");
   showSkeleton("reports");
   state.view = "reports";
   try {
-    const [stats, review, found, recap, training, measures] = await Promise.all([
+    const [stats, review, found, recap, measures] = await Promise.all([
       api(`/api/stats?days=${state.statsDays}`),
       state.review ? Promise.resolve(state.review) : api("/api/review"),
       api("/api/insights").catch(() => []),
       api("/api/recap").catch(() => null),
       // Extras: Reports open without them if they fail.
-      api("/api/training/summary").catch(() => null),
       api("/api/measurements").catch(() => null),
     ]);
     state.recap = recap;
-    state.training = training;
     state.measures = measures;
     state.stats = stats;
     state.review = review;
@@ -1114,7 +1121,7 @@ function renderStats() {
   const delta = s.weights.length >= 2 ? r1(tr(s.weights.at(-1)) - tr(s.weights[0])) : null;
   showTabs("reports");
   app.innerHTML = `
-    ${topbar("Отчёты", `${shortDate(s.from)} — ${shortDate(s.to)}`, "")}
+    ${tabTop("Отчёты", `${shortDate(s.from)} — ${shortDate(s.to)}`)}
     <div class="seg">${PERIODS.map(([d, l]) => `<button data-act="period" data-days="${d}" class="${d === state.statsDays ? "on" : ""}">${l}</button>`).join("")}</div>
     <div class="tiles">
       <div class="tile"><span class="muted small">Серия</span><b>${s.streak}</b><span class="muted small">${plural(s.streak, "день", "дня", "дней")} подряд</span></div>
@@ -1142,7 +1149,6 @@ function renderStats() {
       </form>
     </div>
     ${measuresCard(state.measures)}
-    ${trainingCard(state.training)}
     ${energyCard(s)}
     <div class="card">
       <b>БЖУ в среднем за день</b>
@@ -1260,7 +1266,7 @@ function trainingCard(t) {
   const total = t?.weeks?.reduce((a, w) => a + w.workouts, 0) || 0;
   if (!total) return "";
   return `<div class="card">
-    <div class="row between"><b>Тренировки</b><span class="muted small">${total} за 8 недель</span></div>
+    <div class="row between"><b>Прогресс</b><span class="muted small">${total} ${plural(total, "тренировка", "тренировки", "тренировок")} за 8 недель</span></div>
     ${weeksChart(t.weeks)}
     <p class="muted small" style="margin:4px 0 0">Тренировок в неделю</p>
     ${t.exercises.length ? `<div class="ex-progress">${t.exercises.map((e) => `<button class="ex-prog" data-act="ex-history" data-ex="${e.id}">
@@ -1672,7 +1678,7 @@ sheetBody.addEventListener("change", async (e) => {
 
 sheetBody.addEventListener("click", async (e) => {
   if (e.target.closest("[data-close]")) return closeSheet();
-  if (e.target.closest("#wk-go")) return currentWorkoutInfo() ? (closeSheet(), openWorkoutScreen()) : openWorkoutStart();
+  if (e.target.closest("#wk-go")) { closeSheet(); return currentWorkoutInfo() ? openWorkoutScreen() : loadTraining(); }
   const water = e.target.closest("[data-water]");
   if (water) return addWater(Number(water.dataset.water) * GLASS_ML);
   if (e.target.id === "manual") return openEditor({ title: "", items: [], comment: "" });
@@ -2471,8 +2477,8 @@ async function findBarcode(raw) {
 
 // ---------- settings & admin ----------
 
-// The profile is a list of sections; each opens as a sub-screen at #profile/<key>,
-// so the browser's Back returns to the list.
+// The profile opens from the header of a tab screen at #profile, a list of sections; each opens
+// as a sub-screen at #profile/<key>, so the browser's Back returns to the list, then to that tab.
 const IS_ANDROID = /Android/i.test(navigator.userAgent);
 const PROFILE_SECTIONS = {
   goals: { icon: "target", title: "Норма и цель" },
@@ -2484,8 +2490,22 @@ const PROFILE_SECTIONS = {
 };
 const profileHash = () => location.hash.match(/^#profile\/(\w+)/)?.[1] || null;
 
-function leaveProfileHash() {
-  if (profileHash()) history.replaceState(null, "", "/");
+// The tab screens other than «Тренировки» live at "/": a hash left by the profile or that tab goes.
+function leaveScreenHash() {
+  if (location.hash.startsWith("#profile") || location.hash === "#training") history.replaceState(null, "", "/");
+}
+
+const TAB_VIEWS = { day: () => loadDay(), training: () => loadTraining(), reports: () => loadStats(), coach: () => loadCoach() };
+let profileFrom = "day"; // the tab the profile was opened from: its Back returns there
+function openProfile() {
+  if (state.view !== "profile") profileFrom = TAB_VIEWS[state.view] ? state.view : "day";
+  if (!location.hash.startsWith("#profile")) history.pushState({ profile: true }, "", "#profile");
+  loadProfileView();
+}
+function profileExit() {
+  if (history.state?.profile) return history.back(); // popstate goes on to the tab
+  leaveScreenHash();
+  TAB_VIEWS[profileFrom]();
 }
 
 function openProfileSection(key) {
@@ -2497,18 +2517,19 @@ function openProfileSection(key) {
 function profileBack() {
   // Our own entry sits on top of the list: going back keeps the history tidy.
   if (history.state?.profileSub) return history.back();
-  history.replaceState(null, "", "/");
+  history.replaceState({ profile: true }, "", "#profile");
   renderProfileScreen(null);
 }
 
 window.addEventListener("popstate", () => {
   if (state.view !== "profile") return;
   if (!sheet.hidden) closeSheet();
-  loadProfileView(profileHash());
+  if (location.hash.startsWith("#profile")) return loadProfileView(profileHash());
+  TAB_VIEWS[location.hash === "#training" ? "training" : profileFrom]();
 });
 
 async function loadProfileView(section = null) {
-  if (!section) leaveProfileHash();
+  if (!section && profileHash()) history.replaceState({ profile: true }, "", "#profile");
   showTabs("profile");
   showSkeleton("profile");
   state.view = "profile";
@@ -2591,7 +2612,7 @@ function renderProfileList(me, p) {
     </button>`;
   };
   app.innerHTML = `
-    ${topbar("Профиль", me.username, "")}
+    ${topbar("Профиль", me.username, "", "profile-exit")}
     <div class="card list">${Object.keys(PROFILE_SECTIONS).filter((k) => !PROFILE_SECTIONS[k].admin || me.is_admin).map(row).join("")}</div>
     <div class="card list">
       <button class="lrow" data-act="badges"><span class="lrow-ico">${ICONS.party}</span><span class="grow"><span class="lrow-title">Значки</span><span class="lrow-value">${state.badges ? `${state.badges.filter((b) => b.earned).length} из ${state.badges.length}` : "За серии, тарелки и точный глазомер"}</span></span><span class="lrow-chev">${ICONS.right}</span></button>
@@ -2710,7 +2731,7 @@ async function decideAction(card, accept) {
       // The diary and the norm changed underneath: the other tabs load fresh, the header numbers too.
       state.dayData = null; state.stats = null; state.profile = null;
       api("/api/me").then((me) => (state.me = me)).catch(() => {});
-      if (a.type === "save_program") toast("Программа сохранена. Запускай из „+“ → „Тренировка“");
+      if (a.type === "save_program") toast("Программа сохранена. Она на вкладке „Тренировки“");
       if (a.type === "log_workout" && m.merged_into) toast("Добавлено к тренировке, записанной в приложении");
       if (a.type === "plan_workout") openWorkoutScreen();
     }
@@ -2744,13 +2765,13 @@ function coachHtml(text) {
 }
 
 async function loadCoach() {
-  leaveProfileHash();
+  leaveScreenHash();
   showTabs("coach");
   showSkeleton("coach");
   state.view = "coach";
   try { state.coach = await api("/api/coach"); } catch (err) {
     if (err.status === 401) return renderAuth();
-    app.innerHTML = `${topbar("Коуч", "чат о питании и привычках", "")}<div class="card error">${esc(err.message)}</div>`;
+    app.innerHTML = `${tabTop("Коуч", "чат о питании и привычках")}<div class="card error">${esc(err.message)}</div>`;
     return;
   }
   renderCoach();
@@ -2799,7 +2820,7 @@ function renderCoach(pending = null) {
   const bubbles = c.messages.map((m) => (m.role === "assistant" ? `<div class="bubble assistant">${coachHtml(m.text)}</div>` : userBubble(m.text, m.has_image))
     + (m.actions || []).map((a) => actionCard(m, a)).join("")).join("");
   app.innerHTML = `
-    ${topbar("Коуч", left ? `осталось ${left} ${plural(left, "сообщение", "сообщения", "сообщений")} сегодня` : "сообщения на сегодня закончились",
+    ${tabTop("Коуч", left ? `осталось ${left} ${plural(left, "сообщение", "сообщения", "сообщений")} сегодня` : "сообщения на сегодня закончились",
       c.messages.length ? `<button class="icon" data-act="coach-clear" aria-label="Очистить чат">${ICONS.trash}</button>` : "")}
     <div class="chat" id="chat">
       ${c.messages.length ? bubbles : `<div class="empty"><div class="empty-ico">${ICONS.chat}</div><b>Спроси что угодно о питании</b>
@@ -3144,7 +3165,7 @@ const REST_STEP = 30;
 const BEEP_LATE_MS = 30000; // coming back long after the rest ended: no stale beep
 
 let wk = null;   // the workout in progress, as this device knows it
-let wkUi = {};   // { active, setStart, setWe, entry: { we, started, finished }, restUntil, restBeeped }
+let wkUi = {};   // { active, setStart, setWe, entry: { we, started, finished }, restUntil, restTotal, restBeeped }
 let wkPushed = false; // this page pushed #workout onto the history, so Back can pop it
 
 const clock = (ms) => {
@@ -3199,8 +3220,7 @@ function wkForgetIfGone(day) {
 }
 
 const sinceHtml = (iso) => `<span data-from="${Date.parse(iso)}">${clock(Date.now() - Date.parse(iso))}</span>`;
-function workoutBanner() {
-  const w = currentWorkoutInfo();
+function workoutBanner(w = currentWorkoutInfo()) {
   if (!w) return "";
   return `<button class="card wk-banner" data-act="wk-open">
     <span class="wk-banner-ico">${ICONS.dumbbell}</span>
@@ -3237,12 +3257,26 @@ function beep() {
   }
 }
 
+// The rest ring: the share of the rest still left, from its full length (kept with ±30 too).
+const HERO_R = 80, HERO_C = 2 * Math.PI * HERO_R;
+function restFrac(now = Date.now()) {
+  const left = wkUi.restUntil - now;
+  if (left <= 0) return 1; // over: the ring is full again, in the «go» colour
+  const total = Math.max(left, wkUi.restTotal || left);
+  return left / total;
+}
+
 function tickClocks() {
   const now = Date.now();
   for (const el of document.querySelectorAll("[data-from]")) el.textContent = clock(now - Number(el.dataset.from));
   if (!wk || !wkUi.restUntil) return;
   const left = wkUi.restUntil - now;
-  for (const el of document.querySelectorAll("[data-rest]")) el.textContent = left > 0 ? clock(left + 999) : `+${clock(-left)}`;
+  const text = left > 0 ? clock(left + 999) : `+${clock(-left)}`;
+  for (const el of document.querySelectorAll("[data-rest]")) { el.textContent = text; el.classList.toggle("long", text.length > 4); }
+  const ring = $("[data-rest-ring]");
+  if (ring) ring.style.strokeDashoffset = (HERO_C * (1 - restFrac(now))).toFixed(1);
+  const cap = $("[data-rest-cap]");
+  if (cap) cap.textContent = left > 0 ? "Отдых" : "Пора начинать";
   $("#wk-rest")?.classList.toggle("over", left <= 0);
   if (left <= 0 && !wkUi.restBeeped) {
     wkUi.restBeeped = true;
@@ -3292,16 +3326,16 @@ async function openWorkoutScreen(fresh = null) {
   holdWake();
 }
 
-// What to show over the diary once the workout screen is left (the summary after «Завершить»):
+// What to show over the «Тренировки» tab once the workout screen is left (the summary after «Завершить»):
 // leaving may go through popstate, which closes any open sheet.
 let wkAfterExit = null;
 function runAfterExit() { const f = wkAfterExit; wkAfterExit = null; f?.(); }
 
 function wkExit() {
   releaseWake();
-  if (wkPushed && history.state?.workout) { wkPushed = false; history.back(); return; } // popstate opens the diary
-  history.replaceState(null, "", "/");
-  loadDay();
+  if (wkPushed && history.state?.workout) { wkPushed = false; history.back(); return; } // popstate opens «Тренировки»
+  history.replaceState(null, "", "#training");
+  loadTraining();
   runAfterExit();
 }
 window.addEventListener("popstate", () => {
@@ -3309,7 +3343,7 @@ window.addEventListener("popstate", () => {
     wkPushed = false;
     releaseWake();
     if (!sheet.hidden) closeSheet();
-    loadDay();
+    loadTraining();
     runAfterExit();
   } else if (state.view !== "workout" && location.hash === "#workout" && state.me) {
     openWorkoutScreen();
@@ -3422,39 +3456,93 @@ function entryDefaults(x, entry) {
   };
 }
 
+// One set as a row of the active card: «60 кг × 8».
+function setRowText(m, st) {
+  if (m === "weight_reps") return st.weight_kg != null ? `${dec(st.weight_kg)} кг × ${st.reps ?? "–"}` : `${st.reps ?? "–"} повт.`;
+  if (m === "reps") return `${st.reps ?? "–"} повт.`;
+  return setText(m, st);
+}
+// A set still to do, read from the exercise's target: «цель 60 кг × 8–12».
+function targetRowText(x) {
+  const m = x.exercise.measure;
+  const reps = x.reps_min != null && x.reps_max != null && x.reps_min !== x.reps_max ? `${x.reps_min}–${x.reps_max}` : x.reps_max ?? x.reps_min;
+  let t = "";
+  if (m === "weight_reps") t = [x.target_weight_kg != null && `${dec(x.target_weight_kg)} кг`, reps != null && (x.target_weight_kg != null ? `× ${reps}` : `${reps} повт.`)].filter(Boolean).join(" ");
+  else if (m === "reps") t = reps != null ? `${reps} повт.` : "";
+  else if (m === "time") t = x.target_seconds != null ? clock(x.target_seconds * 1000) : "";
+  return t ? `цель ${t}` : "";
+}
+const setsDone = (x) => x.target_sets && x.sets.length >= x.target_sets;
+
 function exerciseCard(x, active) {
   const m = x.exercise.measure, n = x.sets.length;
   const meta = x.skipped ? '<span class="badge">пропущено</span>'
     : n ? `${x.target_sets ? `${n}/${x.target_sets}` : `${n} ${setsWord(n)}`}: ${x.sets.map((st) => setText(m, st)).join(" · ")}`
       : esc(targetText(x) || x.exercise.muscle);
+  const met = !x.skipped && setsDone(x) ? `<span class="wk-met" title="Все подходы сделаны">${ICONS.check}</span>` : "";
   const head = `<div class="wkx-head" data-act="wk-pick" role="button" tabindex="0">
     <div class="grow"><b>${esc(x.exercise.name)}</b><div class="muted small">${active ? esc(x.exercise.muscle) : meta}</div></div>
-    <button class="ghost" data-act="wk-menu" aria-label="Действия с упражнением">${ICONS.more}</button>
+    ${met}<button class="ghost" data-act="wk-menu" aria-label="Действия с упражнением">${ICONS.more}</button>
   </div>`;
   if (!active) return `<div class="card wkx ${x.skipped ? "skipped" : ""}" data-wkx="${x.id}">${head}</div>`;
   const target = targetText(x), prev = previousText(x);
   const busyHere = wkBusyWe() === x.id;
-  let action;
-  if (x.skipped) {
-    action = `<button class="block" data-act="wk-unskip">Вернуть упражнение</button>`;
-  } else if (busyHere && wkUi.entry) {
-    action = `<div class="wk-entry">${entryFields(m, entryDefaults(x, wkUi.entry))}
-      <div class="row wk-entry-btns"><button class="ghost-line" data-act="wk-entry-cancel">Отмена</button>
-      <button class="primary grow" data-act="wk-entry-save">Записать</button></div></div>`;
-  } else if (busyHere && wkUi.setStart) {
-    action = `<div class="wk-run"><div class="wk-big" data-from="${wkUi.setStart}">${clock(Date.now() - wkUi.setStart)}</div>
-      <button class="primary block wk-main" data-act="wk-end">Закончил</button></div>`;
-  } else {
-    action = `<button class="primary block wk-main" data-act="wk-start">${m === "distance" ? "Начать" : n ? "Начать следующий подход" : "Начать подход"}</button>
-      <button class="ghost-line block" data-act="wk-manual">${m === "distance" ? "Записать вручную" : "Добавить подход вручную"}</button>`;
-  }
+  // Done sets as rows; with a target, the ones still to do as grey rows under them.
+  const todo = !x.skipped && x.target_sets > n ? x.target_sets - n : 0;
+  const goal = todo ? targetRowText(x) : "";
+  const rows = n || todo ? `<div class="wk-rows">
+    ${x.target_sets ? `<div class="wk-count small"><b>${n} из ${x.target_sets}</b> <span class="muted">${plural(x.target_sets, "подхода", "подходов", "подходов")}</span></div>` : ""}
+    ${x.sets.map((st, i) => `<button class="wk-row ${st.queued ? "queued" : ""}" data-act="wk-set" data-key="${esc(st.client_key)}">
+      <span class="wk-row-n">${i + 1}</span><span class="grow">${setRowText(m, st)}</span>${st.queued ? '<span class="muted small">ждёт сети</span>' : ""}</button>`).join("")}
+    ${Array.from({ length: todo }, (_, i) => `<div class="wk-row todo ${i === 0 && busyHere ? "now" : ""}">
+      <span class="wk-row-n">${n + i + 1}</span><span class="grow">${i === 0 && busyHere ? (wkUi.entry ? "записываем" : "идёт") : esc(goal)}</span></div>`).join("")}
+  </div>` : "";
+  const entry = busyHere && wkUi.entry && !x.skipped ? `<div class="wk-entry">${entryFields(m, entryDefaults(x, wkUi.entry))}</div>` : "";
   return `<div class="card wkx on ${x.skipped ? "skipped" : ""}" data-wkx="${x.id}">${head}
     ${target ? `<div class="small wkx-line"><span class="muted">Цель:</span> ${esc(target)}${x.progress ? ` ${upMark(x.progress.step, " к прошлому разу")}` : ""}</div>` : ""}
     ${x.note ? `<div class="small muted wkx-line wkx-note">${esc(x.note)}</div>` : ""}
     ${prev ? `<div class="small muted wkx-line">В прошлый раз: ${esc(prev)}</div>` : ""}
-    ${n ? `<div class="wk-sets">${x.sets.map((st, i) => `<button class="wk-set ${st.queued ? "queued" : ""}" data-act="wk-set" data-key="${esc(st.client_key)}">
-      <span class="muted">${i + 1}</span> ${setText(m, st)}</button>`).join("")}</div>` : ""}
-    ${action}
+    ${rows}${entry}
+  </div>`;
+}
+
+// The one thing to do now, at the bottom within reach of the thumb; the second one quieter above it.
+function workoutBar(x) {
+  if (!x) return "";
+  const m = x.exercise.measure, n = x.sets.length, busyHere = wkBusyWe() === x.id;
+  let main, extra = "";
+  if (x.skipped) main = `<button class="primary" data-act="wk-unskip">Вернуть упражнение</button>`;
+  else if (busyHere && wkUi.entry) {
+    main = `<button class="primary" data-act="wk-entry-save">Записать</button>`;
+    extra = `<button class="link" data-act="wk-entry-cancel">Отмена</button>`;
+  } else if (busyHere && wkUi.setStart) main = `<button class="primary" data-act="wk-end">Закончил</button>`;
+  else {
+    main = `<button class="primary" data-act="wk-start">${m === "distance" ? "Начать" : n ? "Начать следующий подход" : "Начать подход"}</button>`;
+    extra = `<button class="link" data-act="wk-manual">${m === "distance" ? "Записать вручную" : "Добавить подход вручную"}</button>`;
+  }
+  return `<div class="wk-bar" data-wkx="${x.id}">${extra}${main}</div>`;
+}
+
+// The big block under the header: the set's stopwatch while it runs, else the rest while it lasts.
+function workoutHero() {
+  const ringSvg = (cls, attrs = "") => `<svg class="wk-ring ${cls}" viewBox="0 0 180 180" aria-hidden="true">
+    <circle class="track" cx="90" cy="90" r="${HERO_R}"/>
+    <circle class="val" cx="90" cy="90" r="${HERO_R}" stroke-dasharray="${HERO_C.toFixed(1)}" transform="rotate(-90 90 90)" ${attrs}/></svg>`;
+  if (wkUi.setStart) {
+    const x = wk.exercises.find((o) => o.id === wkUi.setWe);
+    return `<div class="card wk-hero run" id="wk-hero">
+      <div class="wk-dial">${ringSvg("pulse")}<div class="wk-dial-in"><span class="wk-dial-cap">Подход ${(x?.sets.length || 0) + 1}</span>
+        <b class="wk-dial-time" data-from="${wkUi.setStart}">${clock(Date.now() - wkUi.setStart)}</b></div></div>
+      ${x ? `<div class="muted small wk-hero-sub">${esc(x.exercise.name)}</div>` : ""}
+    </div>`;
+  }
+  if (!wkUi.restUntil) return "";
+  const over = wkUi.restUntil <= Date.now();
+  return `<div class="card wk-hero wk-rest ${over ? "over" : ""}" id="wk-rest">
+    <div class="wk-dial">${ringSvg("", `data-rest-ring style="stroke-dashoffset:${(HERO_C * (1 - restFrac())).toFixed(1)}"`)}
+      <div class="wk-dial-in"><span class="wk-dial-cap" data-rest-cap>${over ? "Пора начинать" : "Отдых"}</span><b class="wk-dial-time" data-rest></b></div></div>
+    <div class="wk-rest-btns"><button data-act="wk-rest-minus">−${REST_STEP} сек</button><button data-act="wk-rest-plus">+${REST_STEP} сек</button>
+      <button data-act="wk-rest-skip">Пропустить</button></div>
   </div>`;
 }
 
@@ -3464,20 +3552,38 @@ function renderWorkout() {
   app.innerHTML = `
     <div id="net-slot">${netBannerHtml()}</div>
     <header class="top">
-      <button class="icon back" data-act="wk-back" aria-label="В дневник">${ICONS.left}</button>
+      <button class="icon back" data-act="wk-back" aria-label="Назад">${ICONS.left}</button>
       <div class="grow"><h1>${esc(wk.kind)}</h1><div class="muted small">${sinceHtml(wk.started_at)} · ${n} ${setsWord(n)}</div></div>
-      <button class="primary" data-act="wk-finish">Завершить</button>
+      <button class="wk-finish" data-act="wk-finish">Завершить</button>
     </header>
-    ${wkUi.restUntil ? `<div class="card wk-rest" id="wk-rest">
-      <div class="row between"><span class="muted">Отдых</span><b class="wk-rest-time" data-rest></b></div>
-      <div class="row wk-rest-btns"><button data-act="wk-rest-minus">−${REST_STEP} сек</button><button data-act="wk-rest-plus">+${REST_STEP} сек</button>
-        <button class="grow" data-act="wk-rest-skip">Пропустить</button></div>
-    </div>` : ""}
+    ${workoutHero()}
     ${wk.exercises.map((x) => exerciseCard(x, x === active)).join("")
       || `<div class="empty"><div class="empty-ico">${ICONS.dumbbell}</div><b>Пока без упражнений</b><p>Добавь первое — и начинай подход.</p></div>`}
-    <button class="block with-ico wk-add-ex" data-act="wk-add-ex">${ICONS.plus}Добавить упражнение</button>`;
+    <button class="block with-ico wk-add-ex" data-act="wk-add-ex">${ICONS.plus}Добавить упражнение</button>
+    ${active ? '<div class="wk-bar-space"></div>' : ""}
+    ${workoutBar(active)}`;
+  wkTyping();
   tickClocks();
 }
+
+// Scroll so that el sits between the sticky block on top and the bar at the bottom.
+function wkReveal(el) {
+  if (!el) return;
+  const top = Math.max(0, $("#wk-hero, #wk-rest")?.getBoundingClientRect().bottom ?? 0) + 8;
+  const bottom = ($(".wk-bar")?.getBoundingClientRect().top ?? innerHeight) - 8;
+  const r = el.getBoundingClientRect();
+  let dy = r.bottom > bottom ? r.bottom - bottom : 0;
+  if (r.top - dy < top) dy = r.top - top;
+  if (Math.abs(dy) > 1) window.scrollBy({ top: dy, behavior: "smooth" });
+}
+
+// While a number is typed the bar steps aside: the keyboard and a fixed bar would cover the fields.
+const wkTyping = () => document.documentElement.classList.toggle("wk-typing", !!document.activeElement?.closest?.(".wkx .wk-entry"));
+app.addEventListener("focusin", wkTyping);
+app.addEventListener("focusout", () => setTimeout(wkTyping, 0));
+app.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && e.target.matches(".wkx .wk-entry input")) { e.preventDefault(); e.target.blur(); }
+});
 
 // A set on the screen at once, to the server when it can (the queue keeps the order).
 function wkPutSet(st) {
@@ -3508,13 +3614,17 @@ function saveEntry(x) {
   wkPutSet({ client_key: newKey(), workout_exercise_id: x.id, set_no: Math.max(0, ...x.sets.map((st) => st.set_no)) + 1, ...vals,
     started_at: isoOf(ent.started), finished_at: isoOf(ent.finished) });
   wkUi.entry = null;
-  if (x.exercise.measure !== "distance" && x.rest_s > 0) { wkUi.restUntil = Date.now() + x.rest_s * 1000; wkUi.restBeeped = false; }
+  if (x.exercise.measure !== "distance" && x.rest_s > 0) {
+    Object.assign(wkUi, { restUntil: Date.now() + x.rest_s * 1000, restTotal: x.rest_s * 1000, restBeeped: false });
+  }
+  let moved = false;
   if (x.target_sets && x.sets.length >= x.target_sets) {
     const next = wk.exercises.find((o) => o !== x && !o.skipped && o.sets.length < (o.target_sets || 1));
-    if (next) wkUi.active = next.id;
+    if (next) { wkUi.active = next.id; moved = true; }
   }
   wkSave();
-  renderWorkout();
+  renderWorkout(); // the rest block sticks to the top wherever the list is scrolled
+  wkReveal($(moved ? `.wkx[data-wkx="${wkUi.active}"]` : ".wkx.on .wk-rows"));
 }
 
 // Changes to the exercise list go to the server first: they need the network.
@@ -3543,12 +3653,15 @@ app.addEventListener("click", (e) => {
   if (act === "wk-finish") return openWorkoutFinish();
   if (act === "wk-add-ex") return openExercisePicker();
   if (act === "wk-rest-plus" || act === "wk-rest-minus") {
-    wkUi.restUntil = act === "wk-rest-plus" ? Math.max(Date.now(), wkUi.restUntil) + REST_STEP * 1000 : wkUi.restUntil - REST_STEP * 1000;
-    if (wkUi.restUntil > Date.now()) wkUi.restBeeped = false;
+    const now = Date.now(), step = REST_STEP * 1000, total = wkUi.restTotal || Math.max(0, wkUi.restUntil - now);
+    if (act === "wk-rest-plus" && wkUi.restUntil <= now) Object.assign(wkUi, { restUntil: now + step, restTotal: step }); // over: a fresh 30 s
+    else if (act === "wk-rest-plus") Object.assign(wkUi, { restUntil: wkUi.restUntil + step, restTotal: total + step });
+    else Object.assign(wkUi, { restUntil: wkUi.restUntil - step, restTotal: Math.max(step, total - step) });
+    if (wkUi.restUntil > now) wkUi.restBeeped = false;
     wkSave();
     return tickClocks();
   }
-  if (act === "wk-rest-skip") { wkUi.restUntil = null; wkSave(); return renderWorkout(); }
+  if (act === "wk-rest-skip") { wkUi.restUntil = null; wkUi.restTotal = null; wkSave(); renderWorkout(); return wkReveal($(".wkx.on")); }
   if (!x) return;
   if (act === "wk-menu") return openExerciseMenu(x);
   if (act === "wk-pick") {
@@ -3556,11 +3669,11 @@ app.addEventListener("click", (e) => {
     wkUi.active = x.id;
     wkSave();
     renderWorkout();
-    return $(`[data-wkx="${x.id}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    return wkReveal($(`.wkx[data-wkx="${x.id}"]`));
   }
   if (act === "wk-unskip") return wkChange(`/api/workouts/${wk.id}/exercises/${x.id}`, "PUT", { skipped: false }).then(renderWorkout);
   if (act === "wk-start") {
-    Object.assign(wkUi, { setStart: Date.now(), setWe: x.id, entry: null, restUntil: null }); // a new set ends the rest
+    Object.assign(wkUi, { setStart: Date.now(), setWe: x.id, entry: null, restUntil: null, restTotal: null }); // a new set ends the rest
   } else if (act === "wk-end") {
     wkUi.entry = { we: x.id, started: wkUi.setStart, finished: Date.now() };
     wkUi.setStart = null;
@@ -3576,12 +3689,13 @@ app.addEventListener("click", (e) => {
   } else return;
   wkSave();
   renderWorkout();
+  if (act === "wk-end" || act === "wk-manual") wkReveal($(".wkx.on .wk-entry"));
 });
 app.addEventListener("keydown", (e) => {
   if ((e.key === "Enter" || e.key === " ") && e.target.matches(".wkx-head")) { e.preventDefault(); e.target.click(); }
 });
 
-// ---- sheets: start, add an exercise, exercise menu, a set, finish, the log ----
+// ---- sheets: add an exercise, exercise menu, a set, finish, the log ----
 
 async function startWorkout(json, btn) {
   btn.disabled = true;
@@ -3619,36 +3733,98 @@ function programCard() {
   </div>`;
 }
 
-async function openWorkoutStart() {
-  openSheet(`
-    <div class="row between"><h2>Тренировка</h2><button class="ghost" data-close aria-label="Закрыть">${ICONS.close}</button></div>
-    <div id="wk-prog"><div class="skeleton"></div></div>
-    <button class="primary block with-ico wk-new" data-wk-new>${ICONS.plus}Пустая тренировка</button>
-    <div id="wk-last"><div class="skeleton"></div><div class="skeleton"></div></div>`);
-  const [prog, last] = await Promise.allSettled([api("/api/program"), api("/api/workouts/last")]);
-  const failed = (r) => `<p class="muted small">${esc(r.reason.status === 0 ? "Нет сети — начать тренировку можно, когда появится связь" : r.reason.message)}</p>`;
-  const progBox = $("#wk-prog");
-  if (progBox) {
-    wkProg = prog.status === "fulfilled" && prog.value ? { program: prog.value, day: prog.value.next_day_id } : null;
-    progBox.innerHTML = wkProg ? programCard()
-      : prog.status === "fulfilled" ? `<button class="wk-add with-ico" data-wk-prog-new>${ICONS.sparkle}<span class="grow">Составить программу с коучем</span>${ICONS.right}</button>`
-        : "";
-    // With a program its day is the main button; an empty workout steps back.
-    if (wkProg) $("[data-wk-new]")?.classList.remove("primary");
+// ---- the «Тренировки» tab: a workout going on, the program, starting one, the last ones, progress ----
+
+async function loadTraining() {
+  showTabs("training");
+  showSkeleton("training");
+  state.view = "training";
+  if (location.hash !== "#training") history.replaceState(null, "", "#training");
+  // Each block lives through its own request failing.
+  const [cur, prog, last, sum] = await Promise.allSettled([api("/api/workouts/current"), api("/api/program"),
+    api("/api/workouts/last?limit=10"), api("/api/training/summary")]);
+  if ([cur, prog, last, sum].some((r) => r.status === "rejected" && r.reason.status === 401)) return renderAuth();
+  if (state.view !== "training") return;
+  if (cur.status === "fulfilled") {
+    if (cur.value) wkAdopt(cur.value);
+    else if (wkLoad()?.in_progress) wkDrop(); // finished or deleted elsewhere
   }
-  let html;
-  if (last.status === "fulfilled") {
-    const list = last.value;
-    html = list.length ? `<h3 class="sub">Повторить</h3>${list.map((w) => `<div class="recent">
-      <div class="recent-main"><span class="grow"><b>${esc(w.kind)}</b>
-        <span class="small muted">${shortDate(w.day)} · ${r0(w.minutes)} мин · ${esc(w.exercises.join(", "))}</span></span></div>
-      <button class="wk-repeat" data-wk-repeat="${w.id}">Повторить</button></div>`).join("")}` : "";
-  } else html = failed(last);
-  const box = $("#wk-last");
-  if (box) box.innerHTML = html;
+  wkProg = prog.status === "fulfilled" && prog.value ? { program: prog.value, day: prog.value.next_day_id } : null;
+  state.training = sum.status === "fulfilled" ? sum.value : null;
+  state.trainingTab = { cur, prog, last, sum };
+  renderTraining();
 }
 
-// To the coach from a sheet: a question sent at once (a new program, a workout review), or text left to finish typing.
+function renderTraining() {
+  const { cur, prog, last, sum } = state.trainingTab;
+  const failed = (r) => `<p class="muted small wk-fail">${esc(r.reason.status === 0 ? "Нет сети — этот блок появится, когда будет связь" : r.reason.message)}</p>`;
+  const list = last.status === "fulfilled" ? last.value : [];
+  const total = state.training?.weeks?.reduce((a, w) => a + w.workouts, 0) || 0;
+  // Nothing yet: how it works instead of empty blocks. Only when every answer says so.
+  const fresh = prog.status === "fulfilled" && !prog.value && last.status === "fulfilled" && !list.length && sum.status === "fulfilled" && !total;
+  const w = cur.status === "fulfilled" ? cur.value : currentWorkoutInfo();
+  showTabs("training");
+  app.innerHTML = `
+    <div id="net-slot">${netBannerHtml()}</div>
+    ${tabTop("Тренировки", "программа, подходы и прогресс")}
+    ${w ? workoutBanner(w) : ""}
+    ${fresh ? `<div class="card wk-steps"><b>Как это устроено</b><ol>
+      <li>Составь программу с коучем или начни пустую тренировку</li>
+      <li>Отмечай подходы: секундомер и отдых считаются сами</li>
+      <li>После — разбор с коучем и прогресс здесь</li></ol></div>` : ""}
+    <div id="wk-prog">${wkProg ? programCard() : prog.status === "fulfilled" ? `<div class="card wk-prog-new">
+      <div class="row tight"><span class="wk-banner-ico">${ICONS.sparkle}</span><b class="grow">Программа тренировок</b></div>
+      <p class="muted small">Коуч спросит цель, дни и оборудование и соберёт план — под зал, дом или кардио.</p>
+      <button class="primary block" data-wk-prog-new>Составить с коучем</button></div>` : failed(prog)}</div>
+    <div class="wk-quick">
+      <button class="with-ico" data-wk-new>${ICONS.plus}<span>Пустая тренировка</span></button>
+      <button class="with-ico" data-wk-coach-today>${ICONS.chat}<span>Тренировка на сегодня от коуча</span></button>
+    </div>
+    ${last.status === "rejected" ? `<h3 class="sub">Последние тренировки</h3>${failed(last)}`
+      : list.length ? `<h3 class="sub">Последние тренировки</h3>${list.map((x) => `<div class="recent">
+      <button class="recent-main" data-workout-open="${x.id}"><span class="grow"><b>${esc(x.kind)}</b>
+        <span class="small muted">${shortDate(x.day)} · ${r0(x.minutes)} мин · ${x.sets_count} ${setsWord(x.sets_count)}</span>
+        <span class="small muted wk-ex-line">${esc(x.exercises.join(", "))}</span></span></button>
+      <button class="wk-repeat" data-wk-repeat="${x.id}">Повторить</button></div>`).join("")}` : ""}
+    ${sum.status === "rejected" ? `<h3 class="sub">Прогресс</h3>${failed(sum)}` : `<div class="wk-progress">${trainingCard(state.training)}</div>`}`;
+  showPickedDay();
+}
+// The picked day's chip in view: the next day may sit past the edge of the row.
+function showPickedDay() {
+  const row = $(".wk-days"), on = row?.querySelector(".on");
+  if (!on) return;
+  const over = on.getBoundingClientRect().right - row.getBoundingClientRect().right;
+  if (over > 0) row.scrollLeft += over + 4;
+}
+
+// The program's day chips, its buttons, the quick starts: on the «Тренировки» tab.
+app.addEventListener("click", (e) => {
+  if (state.view !== "training") return;
+  const t = e.target;
+  if (t.closest("[data-wk-new]")) return startWorkout({}, t.closest("button"));
+  if (t.closest("[data-wk-coach-today]")) return openCoachWith("Дай тренировку на сегодня", true);
+  const pday = t.closest("[data-wk-day]");
+  if (pday && wkProg) {
+    const left = $(".wk-days")?.scrollLeft || 0; // the row stays where it was scrolled
+    wkProg.day = Number(pday.dataset.wkDay);
+    $("#wk-prog").innerHTML = programCard();
+    $(".wk-days").scrollLeft = left;
+    return;
+  }
+  const pgo = t.closest("[data-wk-day-start]");
+  if (pgo) return startWorkout({ program_day_id: Number(pgo.dataset.wkDayStart) }, pgo);
+  if (t.closest("[data-wk-prog-new]")) return openCoachWith("Хочу составить программу тренировок", true);
+  if (t.closest("[data-wk-prog-edit]")) return openCoachWith("Хочу поменять программу: ", false);
+  if (t.closest("[data-wk-prog-stop]")) return stopProgram(t.closest("button"));
+  const rep = t.closest("[data-wk-repeat]");
+  if (rep) return startWorkout({ repeat_of: Number(rep.dataset.wkRepeat) }, rep);
+});
+// Back from the profile or another tab's entry onto #training.
+window.addEventListener("popstate", () => {
+  if (location.hash === "#training" && state.me && ["day", "reports", "coach"].includes(state.view)) loadTraining();
+});
+
+// To the coach from a sheet or the «Тренировки» tab: a question sent at once (a new program, a workout review), or text left to finish typing.
 async function openCoachWith(text, send) {
   closeSheet();
   await loadCoach();
@@ -3668,7 +3844,7 @@ async function stopProgram(btn) {
   try {
     await api("/api/program", { method: "DELETE" });
     toast("Программа остановлена");
-    openWorkoutStart();
+    loadTraining();
   } catch (err) {
     btn.disabled = false;
     toast(err.status === 0 ? "Нужна сеть" : err.message);
@@ -3732,7 +3908,7 @@ async function addExerciseToWorkout(id, btn) {
   wkSave();
   closeSheet();
   renderWorkout();
-  $(`[data-wkx="${wkUi.active}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" });
+  wkReveal($(`.wkx[data-wkx="${wkUi.active}"]`));
 }
 
 let menuWe = null;
@@ -3774,6 +3950,7 @@ async function saveSetEdit(remove) {
     else await api(path, { method: "PUT", json: { ...st, ...vals } }); // extra keys are ignored by the server
     openWorkoutLog(w.id);
     if (state.view === "day") loadDay();
+    else if (state.view === "training") loadTraining();
   } catch (err) { toast(err.status === 0 ? "Нет сети — поправить можно, когда появится связь" : err.message); }
 }
 
@@ -3875,16 +4052,6 @@ async function openWorkoutLog(id) {
 
 sheetBody.addEventListener("click", (e) => {
   const t = e.target;
-  if (t.closest("[data-wk-new]")) return startWorkout({}, t.closest("button"));
-  const pday = t.closest("[data-wk-day]");
-  if (pday && wkProg) { wkProg.day = Number(pday.dataset.wkDay); $("#wk-prog").innerHTML = programCard(); return; }
-  const pgo = t.closest("[data-wk-day-start]");
-  if (pgo) return startWorkout({ program_day_id: Number(pgo.dataset.wkDayStart) }, pgo);
-  if (t.closest("[data-wk-prog-new]")) return openCoachWith("Хочу составить программу тренировок", true);
-  if (t.closest("[data-wk-prog-edit]")) return openCoachWith("Хочу поменять программу: ", false);
-  if (t.closest("[data-wk-prog-stop]")) return stopProgram(t.closest("button"));
-  const rep = t.closest("[data-wk-repeat]");
-  if (rep) return startWorkout({ repeat_of: Number(rep.dataset.wkRepeat) }, rep);
   const pick = t.closest("[data-ex-pick]");
   if (pick) return addExerciseToWorkout(Number(pick.dataset.exPick), pick);
   const nb = t.closest("[data-ex-new]");
@@ -3968,8 +4135,9 @@ async function start() {
       await loadStats();
       if (recap) openRecap();
     }
-    else if (profileHash()) await loadProfileView(profileHash());
+    else if (location.hash.startsWith("#profile")) await loadProfileView(profileHash());
     else if (location.hash === "#workout") await openWorkoutScreen();
+    else if (location.hash === "#training") await loadTraining();
     else if (!state.me.onboarded) renderOnboarding(1);
     else await loadDay();
   } catch (err) {
