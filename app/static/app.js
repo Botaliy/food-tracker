@@ -972,6 +972,13 @@ app.addEventListener("click", (e) => {
   } else if (act === "open-day") {
     state.day = state.selected;
     loadDay();
+  } else if (act === "coach-fresh") {
+    api("/api/coach/fresh", { method: "POST" }).then((r) => {
+      if (!state.coach) return;
+      state.coach.context_from_id = r.context_from_id;
+      if (state.view === "coach") renderCoach();
+      toast("Новый разговор: прежнюю переписку коуч не учитывает");
+    }).catch((err) => toast(err.message));
   } else if (act === "coach-clear") {
     if (!confirm("Очистить переписку с коучем?")) return;
     api("/api/coach", { method: "DELETE" }).then(() => loadCoach()).catch((err) => toast(err.message));
@@ -2817,8 +2824,15 @@ function renderCoach(pending = null) {
   const c = state.coach;
   const left = Math.max(0, c.per_day - c.used_today);
   const open = left && !pending;
-  const bubbles = c.messages.map((m) => (m.role === "assistant" ? `<div class="bubble assistant">${coachHtml(m.text)}</div>` : userBubble(m.text, m.has_image))
-    + (m.actions || []).map((a) => actionCard(m, a)).join("")).join("");
+  // The coach reads the chat from context_from_id on: a long silence or «Новый разговор» cuts what was before.
+  // null = nothing is read any more, the next message starts a new talk.
+  const from = c.context_from_id, cutAt = from == null ? -1 : c.messages.findIndex((m) => m.id === from);
+  const cutLine = '<div class="chat-cut" role="separator"><span>Новый разговор — что выше, коуч не учитывает</span></div>';
+  const bubbles = c.messages.map((m, i) => (i === cutAt && i > 0 ? cutLine : "")
+    + (m.role === "assistant" ? `<div class="bubble assistant">${coachHtml(m.text)}</div>` : userBubble(m.text, m.has_image))
+    + (m.actions || []).map((a) => actionCard(m, a)).join("")).join("")
+    + (c.messages.length && !pending ? (from == null ? cutLine
+      : '<button class="link chat-fresh" data-act="coach-fresh">Начать новый разговор</button>') : "");
   app.innerHTML = `
     ${tabTop("Коуч", left ? `осталось ${left} ${plural(left, "сообщение", "сообщения", "сообщений")} сегодня` : "сообщения на сегодня закончились",
       c.messages.length ? `<button class="icon" data-act="coach-clear" aria-label="Очистить чат">${ICONS.trash}</button>` : "")}
@@ -2864,6 +2878,7 @@ async function sendCoach(text) {
     if (image) URL.revokeObjectURL(image.url);
     state.coach.messages.push(...r.messages);
     state.coach.used_today = r.used_today;
+    state.coach.context_from_id = r.context_from_id;
     if (state.me) state.me.spent_today = r.spent_today;
     if (state.view === "coach") renderCoach();
   } catch (err) {

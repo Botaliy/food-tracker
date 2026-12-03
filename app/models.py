@@ -26,6 +26,8 @@ class User(Base):
     fat_goal: Mapped[int] = mapped_column(Integer, default=70)
     carbs_goal: Mapped[int] = mapped_column(Integer, default=220)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    # «Новый разговор» in the coach chat: messages before this stay on the screen, out of the model's context.
+    coach_fresh_from: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
 class Invite(Base):

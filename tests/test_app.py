@@ -1153,3 +1153,40 @@ def test_static_files_are_revalidated(client):
     assert r.status_code == 200 and r.headers["cache-control"] == "no-cache"
     again = client.get("/static/style.css", headers={"If-None-Match": r.headers["etag"]})
     assert again.status_code == 304 and again.headers["cache-control"] == "no-cache"
+
+
+def test_coach_forgets_an_old_talk_and_starts_fresh_on_request(client, db, fake_coach):
+    from datetime import timedelta
+
+    from sqlalchemy import select
+
+    from app.models import ChatMessage, utcnow
+
+    def ages(*hours):  # set how long ago each stored message was written, oldest first
+        rows = db.scalars(select(ChatMessage).order_by(ChatMessage.id)).all()
+        for m, h in zip(rows, hours, strict=True):
+            m.created_at = utcnow() - timedelta(hours=h)
+        db.commit()
+        return [m.id for m in rows]
+
+    def sent():
+        return [m["content"] for m in fake_coach.kwargs["messages"] if m["role"] == "user"]
+
+    client.post("/api/coach", json={"text": "вчера"})
+    ages(30, 30)
+    # A silence over 6 hours: nothing of the old talk goes to the model, the screen keeps it.
+    assert client.get("/api/coach").json()["context_from_id"] is None
+    body = client.post("/api/coach", json={"text": "утро"}).json()
+    assert sent() == ["утро"] and body["context_from_id"] == body["messages"][0]["id"]
+    ids = ages(30, 30, 2, 2)
+    client.post("/api/coach", json={"text": "днём"})
+    assert sent() == ["утро", "днём"]
+    state = client.get("/api/coach").json()
+    assert len(state["messages"]) == 6 and state["context_from_id"] == ids[2]
+
+    # «Новый разговор»: nothing is deleted, the next message goes alone.
+    r = client.post("/api/coach/fresh")
+    assert r.status_code == 200 and r.json()["context_from_id"] is None
+    assert len(client.get("/api/coach").json()["messages"]) == 6
+    client.post("/api/coach", json={"text": "заново"})
+    assert sent() == ["заново"]

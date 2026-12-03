@@ -1488,7 +1488,10 @@ def streaks(user: User = Depends(auth.current_user), db: Session = Depends(get_d
 # ---------- coach chat ----------
 
 def _chat_state(db: Session, user: User) -> dict:
-    return {"used_today": coach.used_today(db, user), "per_day": get_settings().coach_daily_messages}
+    """context_from_id: the first message the coach still sees; None = the next one starts a new talk."""
+    seen = coach.context(db, user)
+    return {"used_today": coach.used_today(db, user), "per_day": get_settings().coach_daily_messages,
+            "context_from_id": seen[0].id if seen else None}
 
 
 # What the coach proposes is checked with the same models and bounds as the regular endpoints,
@@ -1730,6 +1733,14 @@ def coach_action(message_id: int, action_id: str, body: ActionIn,
         return _msg_dict(db.get(ChatMessage, message_id))
     db.commit()
     return {**_msg_dict(db.get(ChatMessage, message_id)), **extra}
+
+
+@router.post("/coach/fresh")
+def coach_fresh(user: User = Depends(auth.current_user), db: Session = Depends(get_db)):
+    """«Новый разговор»: the chat stays on the screen, the coach no longer reads it."""
+    user.coach_fresh_from = utcnow()
+    db.commit()
+    return _chat_state(db, user)
 
 
 @router.delete("/coach")

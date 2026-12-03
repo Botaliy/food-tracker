@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from app import diary, energy, exercise_catalog, foods, review, training, usage
 from app.config import get_settings
-from app.models import Activity, ChatMessage, Meal, Profile, User, Water, Weight, Workout
+from app.models import Activity, ChatMessage, Meal, Profile, User, Water, Weight, Workout, utcnow
 from app.recognize import RecognizeError as CoachError
 from app.recognize import RecognizeErrorWithResponse as CoachErrorWithResponse
 from app.recognize import _client
@@ -31,6 +31,7 @@ from app.recognize import _client
 logger = logging.getLogger(__name__)
 
 HISTORY_MESSAGES = 20   # sent to the model; older ones stay in the chat but out of context
+CONTEXT_GAP = timedelta(hours=6)  # a silence this long starts a new talk: what was before is not sent
 MAX_MESSAGE_CHARS = 2000
 
 SYSTEM = """Ты — коуч по питанию, тренировкам и здоровым привычкам внутри личного трекера калорий. Общаешься по-русски, на «ты», дружелюбно и по делу.
@@ -337,12 +338,28 @@ def history(db: Session, user: User, limit: int) -> list[ChatMessage]:
     return list(reversed(rows))
 
 
+def context(db: Session, user: User, now: datetime | None = None) -> list[ChatMessage]:
+    """The part of the chat the model sees: the last HISTORY_MESSAGES, cut at the user's «Новый разговор»
+    and at the last silence longer than CONTEXT_GAP. Without the cut an old talk reads as today's:
+    the coach takes yesterday's estimates for its own fresh mistakes."""
+    now = now or utcnow()
+    rows = history(db, user, HISTORY_MESSAGES)
+    if user.coach_fresh_from is not None:
+        rows = [m for m in rows if m.created_at >= user.coach_fresh_from]
+    if rows and now - rows[-1].created_at > CONTEXT_GAP:
+        return []
+    for i in range(len(rows) - 1, 0, -1):
+        if rows[i].created_at - rows[i - 1].created_at > CONTEXT_GAP:
+            return rows[i:]
+    return rows
+
+
 def ask(db: Session, user: User, text: str, client: anthropic.Anthropic | None = None,
         extra: dict | None = None, image: bytes | None = None) -> CoachReply:
     """`extra` joins the snapshot: data the API layer computes (expenditure). `image`: a JPEG
     for this message only; later turns see just a note that there was one."""
     settings = get_settings()
-    past = history(db, user, HISTORY_MESSAGES)
+    past = context(db, user)
     messages = [{"role": m.role, "content": model_content(m)} for m in past]
     # The API wants the first message from the user.
     while messages and messages[0]["role"] != "user":

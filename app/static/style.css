@@ -802,3 +802,9 @@ details.act-day summary .small { margin-left: auto; }
 .hist-row .muted { flex: none; width: 64px; }
 .wk-met { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 99px; background: var(--accent-soft); color: var(--accent-ink); }
 .wk-met .ic { width: 16px; height: 16px; }
+
+/* The coach chat: where the talk the coach still reads begins, and the way to start a new one. */
+.chat-cut { display: flex; align-items: center; gap: 10px; margin: 8px 0; color: var(--muted); font-size: 12px; text-align: center; }
+.chat-cut::before, .chat-cut::after { content: ""; flex: 1; height: 1px; background: var(--card-border); }
+.chat-cut span { flex: 0 1 auto; }
+.chat-fresh { align-self: center; margin-top: 2px; font-size: 13px; color: var(--muted); }
