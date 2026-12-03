@@ -28,6 +28,10 @@
   --radius: 20px;
   color-scheme: light dark;
 }
+
+/* A quick second tap is a second tap, not a zoom (pinch still zooms). */
+*, *::before, *::after { touch-action: manipulation; }
+
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #0f110e;
