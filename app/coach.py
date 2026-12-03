@@ -129,11 +129,14 @@ _EXERCISE = {
 }
 
 
-def _tool(name: str, description: str, properties: dict) -> dict:
-    return {"name": name, "description": description, "strict": True, "input_schema": {
+def _tool(name: str, description: str, properties: dict, strict: bool = True) -> dict:
+    return {"name": name, "description": description, "strict": strict, "input_schema": {
         "type": "object", "properties": properties, "required": list(properties), "additionalProperties": False}}
 
 
+# The two program tools are not strict: with their nested exercise lists the API refuses the request
+# ("The compiled grammar is too large"), and that fails every coach message, not just theirs.
+# Their input is checked by app.training's pydantic models instead.
 TOOLS = [
     _tool("log_meal", "Предложить запись приёма пищи за сегодня. Сохранится, только когда пользователь подтвердит карточку.", {
         "title": {"type": "string", "description": "Короткое название: «Завтрак», «Омлет с кофе»."},
@@ -173,11 +176,11 @@ TOOLS = [
             "required": ["name", "exercises"],
             "additionalProperties": False,
         }},
-    }),
+    }, strict=False),
     _tool("plan_workout", "Предложить разовую тренировку на сейчас: по тапу откроется экран тренировки с этими упражнениями.", {
         "kind": {"type": "string", "description": "Короткое название: «Дом, 20 минут», «Верх тела»."},
         "exercises": {"type": "array", "description": "Упражнения по порядку, 1–15.", "items": _EXERCISE},
-    }),
+    }, strict=False),
     _tool("log_activity", "Предложить записать итоги дня с часов за сегодня: шаги и активные ккал. 0 — неизвестно.", {
         "steps": {"type": "integer", "description": "Шаги за день, 0 — неизвестно."},
         "active_kcal": {"type": "number", "description": "Активные ккал за день, 0 — неизвестно."},
