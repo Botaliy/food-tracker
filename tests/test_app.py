@@ -1085,7 +1085,7 @@ def test_export_zip(client, db):
     assert r.status_code == 200 and r.headers["content-type"] == "application/zip"
     assert f'filename="food-tracker-{today}.zip"' in r.headers["content-disposition"]
     zf = zipfile.ZipFile(io.BytesIO(r.content))
-    assert sorted(zf.namelist()) == ["activity.csv", "meals.csv", "water.csv", "weights.csv", "workouts.csv"]
+    assert sorted(zf.namelist()) == ["activity.csv", "meals.csv", "measurements.csv", "water.csv", "weights.csv", "workouts.csv"]
     raw = zf.read("meals.csv")
     assert raw.startswith(b"\xef\xbb\xbf")
     rows = list(csv.reader(io.StringIO(raw.decode("utf-8-sig"))))

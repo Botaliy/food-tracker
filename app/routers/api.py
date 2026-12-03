@@ -20,13 +20,13 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from app import (auth, badges, barcodes, coach, corrections, diary, energy, foods, idempotency, insights, photos, push, recap, recipes,
-                 review as review_mod, usage)
+                 review as review_mod, training as tr, usage)
 from app.config import get_settings
 from app.database import get_db
 from app.drafts import build_draft, build_recipe_draft, draft_item
 from app.images import TEXT_IMAGE_EDGE, release_memory, shrink
-from app.models import (Activity, ChatMessage, Food, Invite, Meal, MealItem, Profile, PushSubscription, RecipeItem, Review, User,
-                        Water, Weight, Workout, utcnow)
+from app.models import (Activity, ChatMessage, Food, Invite, Meal, MealItem, Measurement, Profile, PushSubscription, RecipeItem, Review, User,
+                        Water, Weight, Workout, WorkoutExercise, utcnow)
 from app.recognize import RecognizedItem, RecognizeError, RecognizeErrorWithResponse, recognize, recognize_recipe
 
 logger = logging.getLogger(__name__)
@@ -695,6 +695,7 @@ def day(date_: date | None = Query(None, alias="date"), user: User = Depends(aut
         "activity": _activity_dict(act),
         "workouts": [_workout_dict(w) for w in db.scalars(
             select(Workout).where(Workout.user_id == user.id, Workout.day == the_day)
+            .options(selectinload(Workout.exercises).selectinload(WorkoutExercise.sets))
             .order_by(Workout.started.is_(None), Workout.started, Workout.id))],
         "streaks": diary.streaks(db, user, _today(user)),
         "weight": _weight_outlook(db, user),
@@ -825,9 +826,15 @@ class WorkoutIn(BaseModel):
         return v
 
 
+def _utc_iso(dt: datetime | None) -> str | None:
+    return None if dt is None else dt.replace(tzinfo=UTC).isoformat().replace("+00:00", "Z")
+
+
 def _workout_dict(w: Workout) -> dict:
     return {"id": w.id, "time": w.started, "kind": w.kind, "minutes": w.minutes, "kcal": w.kcal,
-            "distance_km": w.distance_km, "avg_hr": w.avg_hr}
+            "distance_km": w.distance_km, "avg_hr": w.avg_hr, "in_progress": w.in_progress, "source": w.source,
+            "started_at": _utc_iso(w.started_at), "exercises_count": len(w.exercises),
+            "sets_count": sum(len(e.sets) for e in w.exercises)}
 
 
 @router.delete("/workouts/{workout_id}")
@@ -1047,6 +1054,8 @@ def export(
 
     def by_day(model, *cols):
         q = select(model).where(model.user_id == user.id).order_by(model.day)
+        if model is Workout:  # one still going has no length yet
+            q = q.where(Workout.in_progress.is_(False))
         if first:
             q = q.where(model.day >= first)
         if last:
@@ -1062,6 +1071,7 @@ def export(
         zf.writestr("activity.csv", _csv(["date", "active_kcal", "steps"], by_day(Activity, "active_kcal", "steps")))
         workout_cols = ("kind", "minutes", "kcal", "distance_km", "avg_hr")
         zf.writestr("workouts.csv", _csv(["date", "time", *workout_cols], by_day(Workout, "started", *workout_cols)))
+        zf.writestr("measurements.csv", _csv(["date", "kind", "cm"], sorted(by_day(Measurement, "kind", "cm"))))
     name = f"food-tracker-{_today(user).isoformat()}.zip"
     return Response(buf.getvalue(), media_type="application/zip",
                     headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
@@ -1229,6 +1239,94 @@ def _health_day(value) -> date | None:
         return None
 
 
+MAX_HEALTH_WORKOUTS = 20
+
+# Apple's workout types as Shortcuts name them -> the diary's words; anything else stays as sent.
+_APPLE_KINDS = {
+    "traditional strength training": "Силовая", "functional strength training": "Силовая", "running": "Бег",
+    "walking": "Ходьба", "cycling": "Велосипед", "indoor cycling": "Велосипед", "swimming": "Плавание",
+    "hiit": "Интервальная", "high intensity interval training": "Интервальная", "yoga": "Йога",
+    "elliptical": "Эллипс", "rowing": "Гребля", "hiking": "Поход", "core training": "Кор", "other": "Тренировка",
+}
+
+
+def _workout_kind(value) -> str:
+    raw = " ".join(str(value or "").split())
+    if raw.startswith("HKWorkoutActivityType"):  # HKWorkoutActivityTypeIndoorCycling -> Indoor Cycling
+        raw = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", raw.removeprefix("HKWorkoutActivityType"))
+    key = raw.casefold()
+    if not key:
+        return "Тренировка"
+    if key.startswith("stair"):
+        return "Лестница"
+    return _APPLE_KINDS.get(key, raw[:40])
+
+
+_CLOCK = re.compile(r"(?<!\d)([01]?\d|2[0-3]):([0-5]\d)(?!\d)")
+_DMY = re.compile(r"(?<!\d)(\d{1,2})\.(\d{1,2})\.(\d{4})(?!\d)")
+
+
+def _workout_start(value) -> tuple[date | None, str | None]:
+    """A full date-time ("2026-12-03T18:03:00+01:00", "03.12.2026, 18:03") or just "18:03": the local
+    date and "HH:MM" as sent, no time zone arithmetic."""
+    text = str(value or "")
+    d = _health_day(text)
+    if d is not None:
+        text = re.sub(r"\d{4}-\d{2}-\d{2}", " ", text, count=1)
+    elif (m := _DMY.search(text)) is not None:
+        try:
+            d = date(int(m.group(3)), int(m.group(2)), int(m.group(1)))
+        except ValueError:
+            d = None
+        text = text.replace(m.group(), " ", 1)
+    m = _CLOCK.search(text)
+    return d, f"{int(m.group(1)):02d}:{m.group(2)}" if m else None
+
+
+def _workout_minutes(value) -> float | None:
+    """45, "45 мин", "45:12" (min:sec), "0:45:12" (h:min:sec); more than 600 is taken as seconds."""
+    if isinstance(value, str) and re.fullmatch(r"\s*\d+(:\d{1,2}){1,2}\s*", value):
+        parts = [int(x) for x in value.strip().split(":")]
+        return parts[0] + parts[1] / 60 if len(parts) == 2 else parts[0] * 60 + parts[1] + parts[2] / 60
+    n = _number(value)
+    if n is None:
+        return None
+    return n / 60 if n > 600 else n
+
+
+def _health_workouts(value) -> list | None:
+    """The `workouts` field: a list, one object, or a JSON string of either; None when it isn't there."""
+    if isinstance(value, str):
+        try:
+            value = json.loads(value) if value.strip() else []
+        except ValueError:
+            return None
+    if isinstance(value, dict):
+        value = [value]
+    return [w for w in value if isinstance(w, dict)] if isinstance(value, list) else None
+
+
+def _first(w: dict, *keys):
+    return next((w[k] for k in keys if w.get(k) not in (None, "")), None)
+
+
+def _health_workout(w: dict, fallback: date) -> dict | None:
+    """One workout as merge_external takes it, or None for one without a usable length."""
+    minutes = _workout_minutes(_first(w, "minutes", "duration"))
+    if minutes is None or minutes < 1 or minutes > 1440:
+        return None
+    d, started = _workout_start(_first(w, "start", "start_date", "started"))
+    kcal = _number(_first(w, "kcal", "active_kcal"))
+    km = _number(_first(w, "distance_km", "distance"))
+    km = km / 1000 if km is not None and km > 500 else km
+    hr = _number(_first(w, "avg_hr"))
+    return {"day": d or fallback, "started": started, "minutes": max(1, round(minutes)),
+            "kind": _workout_kind(_first(w, "type", "kind")),
+            "kcal": round(kcal) if kcal is not None and 0 < kcal <= 5000 else None,
+            "distance_km": round(km, 2) if km is not None and 0 < km <= 500 else None,
+            "avg_hr": round(hr) if hr is not None and 30 <= hr <= 230 else None}
+
+
 async def _health_payload(request: Request) -> dict:
     """JSON or form fields: the Shortcut's "Request Body" can be either."""
     raw = await request.body()
@@ -1253,7 +1351,8 @@ async def receive_health(request: Request, authorization: str = Header(""), db: 
     kcal = kcal if kcal is not None and 0 <= kcal <= MAX_ACTIVE_KCAL else None
     steps = int(steps) if steps is not None and 0 <= steps <= MAX_STEPS else None
     weight = weight if weight is not None and 20 <= weight <= 400 else None
-    if kcal is None and steps is None and weight is None:
+    workouts = _health_workouts(data.get("workouts")) if "workouts" in data else None
+    if kcal is None and steps is None and weight is None and workouts is None:
         logger.warning("Health payload not understood: %s", (await request.body())[:500])
         raise HTTPException(status_code=400, detail=f"Не нашёл чисел active_kcal, steps или weight_kg в запросе: {str(data)[:200]}")
     user = db.get(User, profile.user_id)
@@ -1265,8 +1364,16 @@ async def receive_health(request: Request, authorization: str = Header(""), db: 
         _upsert_activity(db, user, d, kcal, steps)
     if weight is not None:
         _upsert_weight(db, user, d, round(weight, 1))
+    counts = {"created": 0, "merged": 0, "updated": 0}
+    for raw in (workouts or [])[:MAX_HEALTH_WORKOUTS]:
+        w = _health_workout(raw, d)
+        if w is None or w["day"] > today or w["day"] < today - timedelta(days=30):
+            continue
+        _, outcome = tr.merge_external_outcome(db, user, source="watch", **w)
+        db.flush()  # the next one of the same request sees this one
+        counts[outcome] += 1
     db.commit()
-    return {"ok": True, "date": d.isoformat()}
+    return {"ok": True, "date": d.isoformat(), **({"workouts": counts} if workouts is not None else {})}
 
 
 # ---------- push reminders ----------
@@ -1440,6 +1547,10 @@ def _proposal_payload(db: Session, user: User, call: coach.ToolCall) -> dict:
             raise ValueError("no activity numbers")
         return {"steps": None if steps is None else int(steps), "active_kcal": None if kcal is None else round(kcal),
                 "date": today.isoformat()}
+    if call.name == "save_program":
+        return tr.ProgramIn.model_validate(raw).model_dump()
+    if call.name == "plan_workout":
+        return tr.PlannedWorkoutIn.model_validate(raw).model_dump()
     raise ValueError(f"unknown tool {call.name!r}")
 
 
@@ -1469,9 +1580,14 @@ def _action_summary(a: dict) -> dict:
     if a["type"] == "log_weight":
         return {"kg": p["kg"], "date": p["date"]}
     if a["type"] == "log_workout":
-        return {k: p[k] for k in ("kind", "minutes", "kcal", "distance_km", "avg_hr", "time", "date")}
+        out = {k: p[k] for k in ("kind", "minutes", "kcal", "distance_km", "avg_hr", "time", "date")}
+        return {**out, "merged_into": p["merged_into"]} if p.get("merged_into") else out
     if a["type"] == "log_activity":
         return {k: p[k] for k in ("steps", "active_kcal", "date")}
+    if a["type"] == "save_program":
+        return tr.program_summary(p)
+    if a["type"] == "plan_workout":
+        return tr.plan_summary(p)
     return {}
 
 
@@ -1482,8 +1598,9 @@ def _msg_dict(m: ChatMessage) -> dict:
                         for a in actions]}
 
 
-def _apply_action(db: Session, user: User, a: dict) -> None:
-    """The proposal written through the regular endpoints' helpers; no commit."""
+def _apply_action(db: Session, user: User, a: dict) -> dict:
+    """The proposal written through the regular endpoints' helpers; no commit.
+    Returns what the app needs besides the message (plan_workout: the workout to open)."""
     p = a["payload"]
     if a["type"] == "log_meal":
         # The proposed time on the day it was proposed; without one, the moment of acceptance.
@@ -1497,12 +1614,26 @@ def _apply_action(db: Session, user: User, a: dict) -> None:
     elif a["type"] == "log_weight":
         _upsert_weight(db, user, _weight_day(user, date.fromisoformat(p["date"])), p["kg"])
     elif a["type"] == "log_workout":
-        db.add(Workout(user_id=user.id, day=date.fromisoformat(p["date"]), started=p["time"], kind=p["kind"],
-                       minutes=p["minutes"], kcal=p["kcal"], distance_km=p["distance_km"], avg_hr=p["avg_hr"]))
+        # The same workout done on the workout screen takes the card's numbers instead of a second record.
+        w, created = tr.merge_external(db, user, day=date.fromisoformat(p["date"]), started=p["time"], kind=p["kind"],
+                                       minutes=p["minutes"], kcal=p["kcal"], distance_km=p["distance_km"],
+                                       avg_hr=p["avg_hr"], source="coach")
+        if not created:
+            p["merged_into"] = w.id  # kept on the card: «Добавлено к тренировке» after a reload too
+            return {"merged_into": w.id}
     elif a["type"] == "log_activity":
         _upsert_activity(db, user, date.fromisoformat(p["date"]), p["active_kcal"], p["steps"])
+    elif a["type"] == "save_program":
+        tr.create_program(db, user, p)
+    elif a["type"] == "plan_workout":
+        if tr.current_workout(db, user.id) is not None:  # the card stays pending: it can be started after that one
+            raise HTTPException(status_code=409, detail="Сначала заверши текущую тренировку")
+        w = tr.workout_from_plan(db, user, p)
+        db.flush()
+        return {"workout_id": w.id}
     else:
         raise ValueError(f"unknown action {a['type']!r}")
+    return {}
 
 
 @router.get("/coach")
@@ -1588,8 +1719,7 @@ def coach_action(message_id: int, action_id: str, body: ActionIn,
     if action["status"] != "pending":
         return _msg_dict(msg)
     before = msg.actions
-    if body.accept:
-        _apply_action(db, user, action)
+    extra = _apply_action(db, user, action) if body.accept else {}
     action["status"] = "done" if body.accept else "declined"
     # Compare-and-set in the same transaction as the write: a parallel accept that got
     # here first leaves no row to update, and this one's write is rolled back.
@@ -1599,7 +1729,7 @@ def coach_action(message_id: int, action_id: str, body: ActionIn,
         db.rollback()
         return _msg_dict(db.get(ChatMessage, message_id))
     db.commit()
-    return _msg_dict(db.get(ChatMessage, message_id))
+    return {**_msg_dict(db.get(ChatMessage, message_id)), **extra}
 
 
 @router.delete("/coach")

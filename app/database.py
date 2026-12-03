@@ -54,13 +54,14 @@ FTS_SQL = [
 
 
 def init_db() -> None:
-    from app import models  # noqa: F401  (registers tables on Base.metadata)
+    from app import exercise_catalog, models  # noqa: F401  (registers tables on Base.metadata)
 
     Base.metadata.create_all(bind=engine)
     with engine.begin() as conn:
         _add_missing_columns(conn)
         for stmt in FTS_SQL:
             conn.execute(text(stmt))
+        exercise_catalog.seed(conn)
 
 
 def _add_missing_columns(conn) -> None:

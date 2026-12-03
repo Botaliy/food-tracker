@@ -150,6 +150,20 @@ class Weight(Base):
     kg: Mapped[float] = mapped_column(Float)
 
 
+class Measurement(Base):
+    """A body measurement in cm on a local day: one per kind per day, a second one replaces it.
+    kind: waist | chest | hips | biceps | thigh | neck (app.training.MEASUREMENTS)."""
+
+    __tablename__ = "measurements"
+    __table_args__ = (UniqueConstraint("user_id", "day", "kind"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    day: Mapped[date_] = mapped_column(Date)
+    kind: Mapped[str] = mapped_column(String(10))
+    cm: Mapped[float] = mapped_column(Float)
+
+
 class Profile(Base):
     """What the goal calculator needs, plus the key the iPhone Shortcut sends Health data with."""
 
@@ -210,8 +224,10 @@ class Activity(Base):
 
 
 class Workout(Base):
-    """One workout the user confirmed from the coach chat (typed or read off a watch screenshot).
-    Several per day; None = unknown. A watch's daily active_kcal already includes these."""
+    """One workout: confirmed from the coach chat (typed or read off a watch screenshot), or
+    done set by set on the workout screen (source manual, app.routers.training).
+    Several per day; None = unknown. A watch's daily active_kcal already includes these.
+    A workout in progress (minutes 0) is left out of everything that sums workouts up."""
 
     __tablename__ = "workouts"
 
@@ -225,6 +241,139 @@ class Workout(Base):
     distance_km: Mapped[float | None] = mapped_column(Float, nullable=True)
     avg_hr: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    in_progress: Mapped[bool] = mapped_column(Boolean, default=False)
+    source: Mapped[str] = mapped_column(String(10), default="coach")  # coach | manual | watch
+    started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)  # UTC
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)  # UTC
+    # The program day it was started from. Programs are archived, never deleted, so this stays.
+    program_day_id: Mapped[int | None] = mapped_column(ForeignKey("program_days.id", ondelete="SET NULL"), nullable=True)
+    # The outside record (a watch, a coach card) this workout was made from or topped up with:
+    # its start "HH:MM", else "kind:minutes" (app.training.ext_key). A resend finds it by this.
+    ext_key: Mapped[str | None] = mapped_column(String(40), nullable=True)
+
+    exercises: Mapped[list["WorkoutExercise"]] = relationship(
+        back_populates="workout", cascade="all, delete-orphan", order_by="(WorkoutExercise.position, WorkoutExercise.id)"
+    )
+
+
+class Exercise(Base):
+    """An exercise to log sets of. user_id None = the built-in catalog (app.exercise_catalog);
+    names are unique per owner, case aside — checked in code (SQLite never compares NULLs in UNIQUE).
+    measure: weight_reps | reps | time (a hold) | distance (cardio: time and km)."""
+
+    __tablename__ = "exercises"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
+    name: Mapped[str] = mapped_column(String(80))
+    muscle: Mapped[str] = mapped_column(String(20))
+    equipment: Mapped[str] = mapped_column(String(20))
+    measure: Mapped[str] = mapped_column(String(12))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class WorkoutExercise(Base):
+    """An exercise within one workout, with what it aims for (all optional: a program sets them later)."""
+
+    __tablename__ = "workout_exercises"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    workout_id: Mapped[int] = mapped_column(ForeignKey("workouts.id", ondelete="CASCADE"), index=True)
+    exercise_id: Mapped[int] = mapped_column(ForeignKey("exercises.id", ondelete="CASCADE"), index=True)
+    position: Mapped[int] = mapped_column(Integer, default=0)
+    target_sets: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    reps_min: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    reps_max: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    target_weight_kg: Mapped[float | None] = mapped_column(Float, nullable=True)
+    target_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    target_distance_km: Mapped[float | None] = mapped_column(Float, nullable=True)
+    rest_s: Mapped[int] = mapped_column(Integer, default=90)
+    skipped: Mapped[bool] = mapped_column(Boolean, default=False)
+    note: Mapped[str | None] = mapped_column(String(200), nullable=True)  # a technique hint from the program
+
+    workout: Mapped[Workout] = relationship(back_populates="exercises")
+    exercise: Mapped[Exercise] = relationship()
+    sets: Mapped[list["WorkoutSet"]] = relationship(
+        back_populates="workout_exercise", cascade="all, delete-orphan", order_by="(WorkoutSet.set_no, WorkoutSet.id)"
+    )
+
+
+class WorkoutSet(Base):
+    """One set. client_key is made by the app, so a retried write (offline queue) lands on the same row.
+    seconds: how long a hold or a cardio bout lasted. started_at/finished_at: the «Начал»/«Закончил» taps, UTC."""
+
+    __tablename__ = "workout_sets"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    workout_exercise_id: Mapped[int] = mapped_column(ForeignKey("workout_exercises.id", ondelete="CASCADE"), index=True)
+    client_key: Mapped[str] = mapped_column(String(64), unique=True)
+    set_no: Mapped[int] = mapped_column(Integer)
+    weight_kg: Mapped[float | None] = mapped_column(Float, nullable=True)
+    reps: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    distance_km: Mapped[float | None] = mapped_column(Float, nullable=True)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+    workout_exercise: Mapped[WorkoutExercise] = relationship(back_populates="sets")
+
+
+class Program(Base):
+    """A training program made with the coach: days of exercises with targets.
+    At most one active per user (checked in code); a replaced or stopped one is archived, not deleted.
+    goal: in words — aim, days a week, equipment, limits — as the coach wrote it."""
+
+    __tablename__ = "programs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(60))
+    goal: Mapped[str] = mapped_column(String(300), default="")
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+    days: Mapped[list["ProgramDay"]] = relationship(
+        back_populates="program", cascade="all, delete-orphan", order_by="(ProgramDay.position, ProgramDay.id)"
+    )
+
+
+class ProgramDay(Base):
+    __tablename__ = "program_days"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    program_id: Mapped[int] = mapped_column(ForeignKey("programs.id", ondelete="CASCADE"), index=True)
+    position: Mapped[int] = mapped_column(Integer, default=0)
+    name: Mapped[str] = mapped_column(String(60))
+
+    program: Mapped[Program] = relationship(back_populates="days")
+    exercises: Mapped[list["ProgramExercise"]] = relationship(
+        back_populates="day", cascade="all, delete-orphan", order_by="(ProgramExercise.position, ProgramExercise.id)"
+    )
+
+
+class ProgramExercise(Base):
+    """An exercise of a program day with its targets. weight_kg is the starting weight:
+    the next one is suggested from the last sets (app.training.suggest)."""
+
+    __tablename__ = "program_exercises"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    day_id: Mapped[int] = mapped_column(ForeignKey("program_days.id", ondelete="CASCADE"), index=True)
+    exercise_id: Mapped[int] = mapped_column(ForeignKey("exercises.id", ondelete="CASCADE"))
+    position: Mapped[int] = mapped_column(Integer, default=0)
+    sets: Mapped[int] = mapped_column(Integer)
+    reps_min: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    reps_max: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    weight_kg: Mapped[float | None] = mapped_column(Float, nullable=True)
+    seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    distance_km: Mapped[float | None] = mapped_column(Float, nullable=True)
+    rest_s: Mapped[int] = mapped_column(Integer, default=90)
+    note: Mapped[str | None] = mapped_column(String(200), nullable=True)
+
+    day: Mapped[ProgramDay] = relationship(back_populates="exercises")
+    exercise: Mapped[Exercise] = relationship()
 
 
 class Water(Base):

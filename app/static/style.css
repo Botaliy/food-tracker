@@ -623,3 +623,104 @@ button.link { background: transparent; border: none; color: var(--accent-ink); f
 
 .seg.parts { grid-template-columns: repeat(4, 1fr); margin: 14px 0 4px; }
 .seg.parts button { padding: 6px 2px; font-size: 13px; }
+
+/* workout: the diary banner, the screen, its sheets */
+.wk-banner { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; padding: 12px 14px; background: var(--accent-soft); border-color: transparent; }
+.wk-banner .grow > * { display: block; }
+.wk-banner-ico { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; background: var(--accent); color: var(--on-accent); flex: none; }
+.wk-banner-go { color: var(--accent-ink); font-weight: 650; font-size: 15px; }
+.wk.wk-open, .wk[role=button] { cursor: pointer; }
+.wk .move-ico.muted { color: var(--muted); }
+button.wk-add { display: flex; width: 100%; text-align: left; margin-bottom: 12px; padding: 12px 14px; background: var(--accent-soft); border-color: transparent; font-weight: 600; }
+button.wk-add > .ic:first-child { color: var(--accent-ink); }
+button.wk-add > .ic:last-child { color: var(--muted); }
+.wkx { padding: 6px 8px 6px 16px; }
+.wkx.on { padding: 10px 16px 16px; }
+.wkx.skipped .wkx-head b { color: var(--muted); text-decoration: line-through; }
+.wkx-head { display: flex; align-items: center; gap: 8px; min-height: 44px; cursor: pointer; }
+.wkx-head .small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wkx.on .wkx-head { margin-right: -8px; }
+.wkx.on .wkx-head b { font-size: 17px; }
+.wkx-line { margin-top: 4px; }
+.wk-sets { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.wk-set { padding: 6px 11px; min-height: 38px; border-radius: 99px; font-size: 15px; font-weight: 600; background: var(--track); border-color: transparent; }
+.wk-set .muted { font-weight: 500; font-size: 12px; margin-right: 2px; }
+.wk-set.queued { background: transparent; border: 1px dashed var(--line); }
+button.wk-main { margin-top: 14px; padding: 16px; font-size: 18px; border-radius: 16px; }
+.wkx button.ghost-line.block { margin-top: 8px; padding: 10px; }
+.wk-big { margin-top: 12px; text-align: center; font-size: 48px; font-weight: 700; letter-spacing: -1.5px; font-variant-numeric: tabular-nums; line-height: 1.1; }
+.wk-entry { margin-top: 12px; display: grid; gap: 10px; }
+.wk-entry-btns { gap: 8px; }
+.wk-entry-btns .ghost-line { margin-top: 0; }
+.wk-entry-btns .primary { padding: 13px; }
+.st-field { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.stepper { display: flex; align-items: center; gap: 6px; }
+.stepper button { width: 48px; height: 48px; padding: 0; border-radius: 14px; display: grid; place-items: center; }
+.stepper input { width: 88px; text-align: center; font-size: 20px; font-weight: 650; padding: 8px 4px; }
+.wk-rest { position: sticky; top: calc(env(safe-area-inset-top) + 6px); z-index: 2; padding: 12px 14px; background: var(--card); }
+.wk-rest-time { font-size: 30px; letter-spacing: -0.8px; font-variant-numeric: tabular-nums; }
+.wk-rest.over { background: var(--over-soft); }
+.wk-rest.over .wk-rest-time { color: var(--over); }
+.wk-rest-btns { margin-top: 8px; gap: 6px; }
+.wk-rest-btns button { padding: 9px 10px; font-size: 14px; white-space: nowrap; }
+button.wk-add-ex { display: flex; justify-content: center; margin-top: 4px; }
+button.wk-new { display: flex; justify-content: center; margin-bottom: 4px; }
+.wk-repeat { flex: none; border-radius: 16px; border: 1px solid var(--card-border); box-shadow: var(--shadow); font-weight: 600; color: var(--accent-ink); }
+.ex-results { margin-top: 4px; min-height: 55vh; } /* the sheet keeps its height while results narrow down */
+button.ex-row { display: block; width: 100%; text-align: left; margin-top: 6px; padding: 10px 13px; border: 1px solid var(--card-border); box-shadow: var(--shadow); border-radius: 14px; }
+.ex-row b { display: block; font-weight: 600; }
+.ex-row .small { display: block; margin-top: 1px; }
+button.ex-new-btn { justify-content: center; display: flex; width: 100%; }
+.ex-new { margin-top: 12px; background: var(--accent-soft); box-shadow: none; }
+.ex-new select { font-size: 16px; }
+.seg.seg4 { grid-template-columns: repeat(4, minmax(0, 1fr)); margin-bottom: 4px; }
+.seg.seg4 button { padding: 8px 2px; font-size: 13px; }
+button.wk-sheet-btn { display: flex; justify-content: center; margin-top: 10px; }
+.sheet button.block + button.block { margin-top: 10px; }
+.wl-ex { padding: 10px 0; border-top: 1px solid var(--line); }
+.wl-ex:first-of-type { border-top: none; }
+.wl-ex .wk-sets { margin-top: 6px; }
+/* workout: the program on the start sheet, its coach card */
+.wk-prog { margin-bottom: 10px; padding: 14px 16px 8px; }
+.wk-days { display: flex; gap: 6px; overflow-x: auto; margin: 10px -4px 2px; padding: 2px 4px; scrollbar-width: none; }
+.wk-days::-webkit-scrollbar { display: none; }
+.wk-days .chip-btn { flex: none; display: flex; flex-direction: column; align-items: flex-start; line-height: 1.2; padding: 6px 12px; text-align: left; }
+.wk-days .chip-btn small { font-size: 11px; font-weight: 500; opacity: .8; }
+.wk-prog-list { margin: 8px 0 12px; }
+.wk-prog-list li > span:last-child, .act .act-items li > span:last-child { text-align: right; white-space: nowrap; }
+.wk-prog-links { justify-content: space-between; gap: 8px; }
+.wk-prog-links .link.muted { color: var(--muted); font-weight: 500; }
+.wk-up { color: var(--accent-ink); font-weight: 600; white-space: nowrap; }
+.wkx-note { font-style: italic; }
+.act-day { margin-top: 10px; }
+.act-day > b { display: block; font-size: 14px; }
+details.act-day summary { cursor: pointer; list-style: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 40px; border-top: 1px solid var(--line); }
+details.act-day summary::-webkit-details-marker { display: none; }
+details.act-day summary::after { content: "›"; color: var(--muted); font-size: 18px; transform: rotate(90deg); transition: transform .15s; }
+details.act-day[open] summary::after { transform: rotate(-90deg); }
+details.act-day summary .small { margin-left: auto; }
+.wk-prog-links .link { white-space: nowrap; font-size: 13px; padding: 0 2px; }
+
+/* Reports: training progress, body measurements; the finished workout's summary. */
+.chart.line path { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; }
+.chart.line circle { fill: var(--accent); stroke: var(--card); stroke-width: 2; }
+.chart .b text { fill: var(--muted); }
+.ex-progress, .meas-list { margin-top: 10px; }
+.ex-prog { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; background: transparent; border: none; border-top: 1px solid var(--line);
+  border-radius: 0; padding: 10px 2px; min-height: 48px; font-size: 15px; }
+.ex-prog:first-child { border-top: none; }
+.ex-prog .grow { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ex-prog .ic { width: 16px; height: 16px; }
+.ex-prog-val { white-space: nowrap; font-weight: 600; }
+.ex-prog-val.up { color: var(--accent-ink); }
+.ex-prog-val.up::before { content: "↑ "; }
+.ex-prog-val.down, .ex-prog-val.flat { color: var(--muted); }
+.meas-delta { min-width: 38px; text-align: right; }
+.meas-empty { margin-bottom: 12px; }
+.meas-form { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
+.hist-list { margin-top: 10px; }
+.hist-row { display: flex; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); font-size: 15px; }
+.hist-row:first-child { border-top: none; }
+.hist-row .muted { flex: none; width: 64px; }
+.wk-met { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 99px; background: var(--accent-soft); color: var(--accent-ink); }
+.wk-met .ic { width: 16px; height: 16px; }

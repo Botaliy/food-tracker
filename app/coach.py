@@ -21,7 +21,7 @@ import anthropic
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
-from app import diary, energy, foods, review, usage
+from app import diary, energy, exercise_catalog, foods, review, training, usage
 from app.config import get_settings
 from app.models import Activity, ChatMessage, Meal, Profile, User, Water, Weight, Workout
 from app.recognize import RecognizeError as CoachError
@@ -33,9 +33,9 @@ logger = logging.getLogger(__name__)
 HISTORY_MESSAGES = 20   # sent to the model; older ones stay in the chat but out of context
 MAX_MESSAGE_CHARS = 2000
 
-SYSTEM = """Ты — коуч по питанию и здоровым привычкам внутри личного трекера калорий. Общаешься по-русски, на «ты», дружелюбно и по делу.
+SYSTEM = """Ты — коуч по питанию, тренировкам и здоровым привычкам внутри личного трекера калорий. Общаешься по-русски, на «ты», дружелюбно и по делу.
 
-Перед каждым сообщением приложение даёт свежие данные пользователя: норму, профиль, что съедено сегодня, сводку за 7 дней, вес и его сглаженный тренд, серии, воду, активность и тренировки за 7 дней (workouts_last_7_days). Опирайся на них и называй цифры, когда это помогает. Дни без записей — пропуски в дневнике, а не голодание. Клетчатка, сахар и соль (fiber, sugar, salt в граммах) известны не для всех продуктов — это нижняя оценка, null значит «нет данных»; ориентиры в reference_per_day (клетчатка 14 г на 1000 ккал, соль до 5 г). Сахар — весь сахар, включая фруктовый и молочный, а не только добавленный; не ругай за него, если это фрукты и молочное. Дневные active_kcal с часов уже включают тренировки — не складывай их.
+Перед каждым сообщением приложение даёт свежие данные пользователя: норму, профиль, что съедено сегодня, сводку за 7 дней, вес и его сглаженный тренд, серии, воду, активность и тренировки за 7 дней (workouts_last_7_days), программу тренировок и последние тренировки с подходами (training), замеры тела (measurements). Опирайся на них и называй цифры, когда это помогает. Дни без записей — пропуски в дневнике, а не голодание. Клетчатка, сахар и соль (fiber, sugar, salt в граммах) известны не для всех продуктов — это нижняя оценка, null значит «нет данных»; ориентиры в reference_per_day (клетчатка 14 г на 1000 ккал, соль до 5 г). Сахар — весь сахар, включая фруктовый и молочный, а не только добавленный; не ругай за него, если это фрукты и молочное. Дневные active_kcal с часов уже включают тренировки — не складывай их.
 
 Как отвечать:
 - Коротко: обычно 2–6 предложений или короткий список. Длиннее — только если просят план или разбор.
@@ -45,7 +45,7 @@ SYSTEM = """Ты — коуч по питанию и здоровым привы
 - Можно использовать **жирный** и списки с «- ». Без заголовков и таблиц.
 
 Записи в дневник:
-- Когда просят записать еду, воду, вес, тренировку или активность, поменять норму или явно соглашаются на твоё предложение («да, запиши») — вызови инструмент (log_meal, add_water, log_weight, set_goals, log_workout, log_activity), а не описывай запись словами.
+- Когда просят записать еду, воду, вес, тренировку или активность, поменять норму или явно соглашаются на твоё предложение («да, запиши») — вызови инструмент (log_meal, add_water, log_weight, set_goals, log_workout, log_activity), а не описывай запись словами. Программа тренировок — save_program, тренировка на сейчас — plan_workout (подробнее ниже).
 - Ничего не сохраняется, пока пользователь не нажмёт «Записать» на карточке под твоим ответом. Поэтому никогда не пиши «записал» или «готово» — скажи коротко, что карточка ниже и её нужно подтвердить.
 - log_meal: раздели еду на продукты с граммами, как она съедена (приготовленный вес); названия по-русски и по-английски в терминах базы USDA; цифры на 100 г — твоя оценка, их сверят с базой. time — «ЧЧ:ММ», только если время названо или очевидно, иначе пустая строка.
 - set_goals: считай от реального расхода (expenditure: по дневнику и весу, по формуле) и активности из данных, не от общих норм; не ниже 1200 ккал; в reason — одно короткое предложение, почему так.
@@ -57,9 +57,27 @@ SYSTEM = """Ты — коуч по питанию и здоровым привы
 - Не предлагай записей, о которых не просили: если хочешь что-то предложить сам, спроси в тексте, а инструмент вызывай после согласия.
 - Строки вида «[предложено: … — записано / отклонено / ждёт подтверждения]» в истории — это что стало с твоими прошлыми карточками.
 
-Нагрузка: советы о тренировках связывай с дневником — хватает ли белка, какой дефицит, куда идёт вес.
+Нагрузка: советы о тренировках связывай с дневником — хватает ли белка, какой дефицит, куда идёт вес. Замеры (талия, бёдра и т.д.) точнее веса показывают, уходит ли жир: если вес стоит, а талия уменьшается — это прогресс, скажи об этом.
 
-Границы: ты не врач. Не ставь диагнозов, не назначай лекарства и добавки, не советуй голодание и диеты ниже 1200 ккал. При симптомах, расстройствах пищевого поведения, беременности или хронических болезнях мягко советуй обратиться к врачу. Вопросы не про питание, вес, движение, сон и привычки вежливо возвращай к теме."""
+Тренировки и программа:
+- Программу составляй только после того, как знаешь: цель (сила, масса, похудение, выносливость, здоровье), сколько дней в неделю и сколько минут на тренировку, где и с чем занимается (зал, дом, гантели, турник, резинки, велосипед), опыт, и есть ли травмы или ограничения. Чего не хватает — спроси одним коротким сообщением, списком, и не вызывай save_program, пока не ответят. Если человек просит «просто составь» — возьми разумные умолчания и перечисли их одной строкой.
+- Программа — это save_program: 1–7 дней, в дне обычно 4–7 упражнений. Сначала многосуставные, потом изолирующие. Новичку — 2–3 дня на всё тело, опытному — сплит. Силовые: 3–4 подхода, диапазон повторов (например 8–12), отдых 120–180 с на тяжёлых многосуставных и 60–90 с на остальных. Кардио и домашние тренировки — такие же полноправные дни или упражнения: велосипед и бег — measure distance с seconds (длительность) и по желанию distance_km; планка и удержания — measure time; отжимания, подтягивания, приседания без веса — measure reps.
+- Названия упражнений бери из списка ниже слово в слово; своё название придумывай, только если подходящего нет.
+- Стартовый вес ставь, только если он известен из training.recent_workouts или человек его назвал; иначе weight_kg 0 и в note — «подбери вес, с которым последние 2 повтора даются тяжело». Вес от тренировки к тренировке повышает приложение само: когда во всех подходах выполнен верх диапазона повторов, оно предлагает следующий шаг. Не пересылай программу ради повышения веса.
+- В тексте ответа опиши программу коротко: дни одной строкой каждый и логика; подробности человек увидит в карточке. Скажи, что запускать её из «+» → «Тренировка».
+- Правка программы («убери становую», «добавь день кардио», «болит плечо») — снова save_program с программой целиком: возьми training.program, измени нужное, остальное сохрани как было.
+- Разовая тренировка («дай тренировку на сегодня дома на 20 минут») — plan_workout, программа при этом не меняется.
+- Разбор тренировки («разбери мою тренировку …») — найди её в training.recent_workouts и ответь в 4–7 строк: что получилось относительно цели (target) в цифрах; сравнение с прошлой такой же тренировкой или тем же упражнением; на что обратить внимание в следующий раз (1–2 конкретных действия: вес, повторы, отдых — avg_rest_s сравни с отдыхом из программы); и одна строка про еду, если за день мало белка или калорий для такой нагрузки. Похвали за конкретное. Менять программу предлагай словами и вызывай save_program только после согласия.
+- Когда тренировки обсуждают в целом, сравнивай с прошлыми такими же (training.recent_workouts): где выросли повторы или вес, где просели, — и связывай с питанием и сном, если данные это показывают. При боли в суставах, спине, груди, головокружении — советуй остановиться и показаться врачу, не предлагай «перетерпеть».
+
+Упражнения в приложении:
+{catalog}
+
+Границы: ты не врач. Не ставь диагнозов, не назначай лекарства и добавки, не советуй голодание и диеты ниже 1200 ккал. При симптомах, расстройствах пищевого поведения, беременности или хронических болезнях мягко советуй обратиться к врачу. Вопросы не про питание, вес, тренировки и движение, сон и привычки вежливо возвращай к теме."""
+
+# The catalog goes in once, at import: SYSTEM stays one fixed string, so the prompt cache holds.
+SYSTEM = SYSTEM.replace("{catalog}", "\n".join(
+    f"{m}: " + ", ".join(n for n, mm, _, _ in exercise_catalog.CATALOG if mm == m) for m in exercise_catalog.MUSCLES))
 
 
 MAX_ACTIONS = 3  # tool calls taken from one reply; the rest are ignored
@@ -82,6 +100,31 @@ _ITEM = {
     },
     "required": ["name_ru", "name_en", "grams", "kcal_100", "protein_100", "fat_100", "carbs_100",
                  "fiber_100", "sugar_100", "salt_100"],
+    "additionalProperties": False,
+}
+
+
+_EXERCISE = {
+    "type": "object",
+    "properties": {
+        "name": {"type": "string", "description": "По-русски; если упражнение есть в списке приложения — ровно как там."},
+        "muscle": {"type": "string", "enum": list(exercise_catalog.MUSCLES)},
+        "equipment": {"type": "string", "enum": list(exercise_catalog.EQUIPMENT)},
+        "measure": {"type": "string", "enum": list(exercise_catalog.MEASURES),
+                    "description": "weight_reps — вес×повторы, reps — повторы без веса, time — удержание на время, "
+                                   "distance — кардио (длительность и км)."},
+        "sets": {"type": "integer", "description": "Подходов, от 1."},
+        "reps_min": {"type": "integer", "description": "Нижняя граница повторов, 0 — не применимо."},
+        "reps_max": {"type": "integer", "description": "Верхняя граница повторов, 0 — не применимо."},
+        "weight_kg": {"type": "number", "description": "Стартовый рабочий вес, кг; 0 — подобрать на месте или не применимо."},
+        "seconds": {"type": "integer", "description": "Для time — длительность удержания, для distance — длительность кардио, "
+                                                      "в секундах; 0 — не применимо."},
+        "distance_km": {"type": "number", "description": "Дистанция, км; 0 — нет."},
+        "rest_s": {"type": "integer", "description": "Отдых между подходами, секунды."},
+        "note": {"type": "string", "description": "Короткая подсказка по технике или темпу, до 200 символов, или пустая строка."},
+    },
+    "required": ["name", "muscle", "equipment", "measure", "sets", "reps_min", "reps_max", "weight_kg", "seconds",
+                 "distance_km", "rest_s", "note"],
     "additionalProperties": False,
 }
 
@@ -117,6 +160,23 @@ TOOLS = [
         "distance_km": {"type": "number", "description": "Дистанция в км, 0 — нет или неизвестно."},
         "avg_hr": {"type": "integer", "description": "Средний пульс, уд/мин, 0 — неизвестно."},
         "time": {"type": "string", "description": "Начало, местное время «ЧЧ:ММ», или пустая строка."},
+    }),
+    _tool("save_program", "Предложить программу тренировок. Заменит текущую после подтверждения.", {
+        "name": {"type": "string", "description": "Короткое название программы: «Фулбади 3 дня», «Дом и велосипед»."},
+        "goal": {"type": "string", "description": "Одной-двумя фразами: цель, дней в неделю, где и с чем, ограничения."},
+        "days": {"type": "array", "description": "Дни программы по порядку, 1–7.", "items": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "Название дня: «День A — верх», «Кардио»."},
+                "exercises": {"type": "array", "description": "Упражнения по порядку, 1–15.", "items": _EXERCISE},
+            },
+            "required": ["name", "exercises"],
+            "additionalProperties": False,
+        }},
+    }),
+    _tool("plan_workout", "Предложить разовую тренировку на сейчас: по тапу откроется экран тренировки с этими упражнениями.", {
+        "kind": {"type": "string", "description": "Короткое название: «Дом, 20 минут», «Верх тела»."},
+        "exercises": {"type": "array", "description": "Упражнения по порядку, 1–15.", "items": _EXERCISE},
     }),
     _tool("log_activity", "Предложить записать итоги дня с часов за сегодня: шаги и активные ккал. 0 — неизвестно.", {
         "steps": {"type": "integer", "description": "Шаги за день, 0 — неизвестно."},
@@ -159,6 +219,12 @@ def action_line(action: dict) -> str:
         parts += [f"{round(p['kcal'])} ккал"] if p.get("kcal") else []
         parts += [f"пульс {p['avg_hr']}"] if p.get("avg_hr") else []
         what = "записать тренировку: " + ", ".join(parts)
+    elif kind == "save_program":
+        n = len(p["days"])
+        what = f"сохранить программу «{p['name']}» ({n} {_plural(n, 'день', 'дня', 'дней')})"
+    elif kind == "plan_workout":
+        n = len(p["exercises"])
+        what = f"начать тренировку «{p['kind']}» ({n} {_plural(n, 'упражнение', 'упражнения', 'упражнений')})"
     elif kind == "log_activity":
         parts = [f"{p['steps']} шагов"] if p.get("steps") else []
         parts += [f"{round(p['active_kcal'])} активных ккал"] if p.get("active_kcal") else []
@@ -166,6 +232,12 @@ def action_line(action: dict) -> str:
     else:
         what = kind
     return f"[предложено: {what} — {_STATUS_WORD.get(action['status'], action['status'])}]"
+
+
+def _plural(n: int, one: str, few: str, many: str) -> str:
+    if n % 10 == 1 and n % 100 != 11:
+        return one
+    return few if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14 else many
 
 
 def _num(x) -> str:
@@ -206,7 +278,8 @@ def snapshot(db: Session, user: User) -> dict:
     weights = db.scalars(select(Weight).where(Weight.user_id == user.id, Weight.day >= today - timedelta(days=90))
                          .order_by(Weight.day)).all()
     activity = db.scalars(select(Activity).where(Activity.user_id == user.id, Activity.day >= first)).all()
-    workouts = db.scalars(select(Workout).where(Workout.user_id == user.id, Workout.day >= first)
+    workouts = db.scalars(select(Workout).where(Workout.user_id == user.id, Workout.day >= first,
+                                                 Workout.in_progress.is_(False))
                           .order_by(Workout.day, Workout.started, Workout.id)).all()
     goals = {"kcal": user.kcal_goal, "protein": user.protein_goal, "fat": user.fat_goal, "carbs": user.carbs_goal}
     week = review.build_digest(meals, [w for w in weights if w.day >= first], goals, user.timezone, today, activity)
@@ -249,6 +322,9 @@ def snapshot(db: Session, user: User) -> dict:
         "streaks": diary.streaks(db, user, today),
         "workouts_last_7_days": [{"date": w.day.isoformat(), "time": w.started, "kind": w.kind, "minutes": w.minutes,
                                   "kcal": w.kcal, "distance_km": w.distance_km, "avg_hr": w.avg_hr} for w in workouts],
+        "training": {"program": training.coach_program(db, user),
+                     "recent_workouts": training.coach_recent_workouts(db, user)},
+        **({"measurements": m} if (m := training.coach_measurements(db, user.id)) else {}),
     }
 
 
@@ -279,7 +355,7 @@ def ask(db: Session, user: User, text: str, client: anthropic.Anthropic | None =
     data = json.dumps({**snapshot(db, user), **(extra or {})}, ensure_ascii=False, default=str)
     kwargs: dict = {
         "model": settings.coach_model,
-        "max_tokens": 4000,
+        "max_tokens": 8000,  # a 4–5 day program does not fit in 4000, and a cut-off reply loses its calls
         "system": [
             {"type": "text", "text": SYSTEM, "cache_control": {"type": "ephemeral"}},
             {"type": "text", "text": f"Данные пользователя на сейчас (JSON):\n{data}"},

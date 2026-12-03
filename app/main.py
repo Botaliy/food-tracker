@@ -10,7 +10,7 @@ from starlette.staticfiles import StaticFiles
 from app.config import BASE_DIR, get_settings
 from app import photos, push, reminders
 from app.database import SessionLocal, init_db
-from app.routers import admin, api
+from app.routers import admin, api, training
 
 logging.basicConfig(level=logging.INFO)
 settings = get_settings()
@@ -37,6 +37,7 @@ app.add_middleware(
     https_only=settings.secret_key != "change-me",
 )
 app.include_router(api.router)
+app.include_router(training.router)
 app.include_router(admin.router)
 
 

@@ -48,7 +48,8 @@ function toast(text, action = null) {
 }
 
 // ---------- offline: a queue for the quick writes, the last good day to read from ----------
-// Only water, weight and new meals are queued; recognition, the coach, search and reports need the network.
+// Only water, weight, new meals and the sets of a workout already started are queued;
+// recognition, the coach, search and reports need the network.
 
 const QUEUE_MAX = 50;
 const userKey = (kind) => `ft-${kind}:${state.me?.username || ""}`;
@@ -74,9 +75,11 @@ const newKey = () => (crypto.randomUUID ? crypto.randomUUID()
 // A write that may wait for the network. Resolves with the server's answer, or with
 // { queued: true } when it went to the queue: the caller then updates the screen itself.
 // HTTP errors are thrown as usual: only a missing connection queues.
-async function quickWrite(path, { method, json, label }) {
+// inOrder: while anything waits, this write queues behind it, so a later edit of a set never
+// reaches the server before an earlier one still waiting. quiet: no "no network" toast each time.
+async function quickWrite(path, { method, json, label, inOrder = false, quiet = false }) {
   const entry = { key: newKey(), method, path, json, at: Date.now(), label };
-  if (navigator.onLine !== false) {
+  if (navigator.onLine !== false && !(inOrder && readQueue().length)) {
     try {
       return await api(path, { method, json, headers: { "Idempotency-Key": entry.key } });
     } catch (err) {
@@ -88,8 +91,9 @@ async function quickWrite(path, { method, json, label }) {
   if (q.length >= QUEUE_MAX) throw new ApiError(0, `Нет сети, а ${QUEUE_MAX} записей уже ждут отправки — дождись связи`);
   q.push(entry);
   if (!store("queue", q)) throw new ApiError(0, "Нет сети, и записать в память телефона не вышло");
-  toast("Нет сети — запишу, когда появится");
+  if (!quiet) toast("Нет сети — запишу, когда появится");
   updateNetBanner();
+  if (inOrder && !isOffline()) flushQueue();
   return { queued: true };
 }
 
@@ -102,7 +106,7 @@ function flushQueue() {
 }
 async function doFlush() {
   if (!state.me) return;
-  let sent = 0;
+  let sent = 0, failed = 0;
   for (let q = readQueue(); q.length; q = readQueue()) {
     const e = q[0];
     let res;
@@ -114,9 +118,10 @@ async function doFlush() {
     if (res.status === 401) { renderAuth(); break; }
     if (res.status >= 500) break;
     store("queue", readQueue().filter((x) => x.key !== e.key));
-    if (res.ok) sent++; else toast(`Не удалось записать: ${e.label}`);
+    if (res.ok) sent++; else { failed++; toast(`Не удалось записать: ${e.label}`); }
   }
   updateNetBanner();
+  if (state.view === "workout" && (sent || failed)) return wkSync();
   if (!sent) return;
   if (state.view === "day") loadDay();
   else if (state.view === "reports") loadStats();
@@ -280,7 +285,7 @@ async function loadDay() {
   const today = isoDate(new Date());
   try {
     const [dayData, streaks] = await Promise.all([api(`/api/day?date=${state.day}`), api("/api/streaks").catch(() => null)]);
-    if (dayData.date === today) store("day", dayData);
+    if (dayData.date === today) { store("day", dayData); wkForgetIfGone(dayData); }
     state.dayData = dayData.date === today ? dayWithQueue(dayData) : dayData;
     state.streaks = streaks;
     renderDay();
@@ -354,6 +359,7 @@ const ICONS = Object.fromEntries(Object.entries({
   moon: '<path d="M19.5 14.5A7.5 7.5 0 0 1 9.5 4.5a7.5 7.5 0 1 0 10 10z"/>',
   egg: '<path d="M12 3.5c3.3 0 6 5 6 9.5a6 6 0 0 1-12 0c0-4.5 2.7-9.5 6-9.5z"/>',
   wheat: '<path d="M12 21V8"/><path d="M12 12.5c-2.6 0-4-1.6-4-4 2.6 0 4 1.6 4 4zM12 12.5c2.6 0 4-1.6 4-4-2.6 0-4 1.6-4 4zM12 17c-2.6 0-4-1.6-4-4 2.6 0 4 1.6 4 4zM12 17c2.6 0 4-1.6 4-4-2.6 0-4 1.6-4 4zM12 8c-1.2-1-1.2-3.2 0-4.5 1.2 1.3 1.2 3.5 0 4.5z"/>',
+  more: '<circle cx="5.5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="18.5" cy="12" r="1.2"/>',
   party: '<path d="M4 20l4.5-11 6.5 6.5z"/><path d="M13.5 4.5c.6 1.2.4 2.5-.5 3.5M19.5 10.5c-1.2-.6-2.5-.4-3.5.5M17 3.5h.01M20.5 7h.01M10.5 3.5h.01M20.5 14h.01"/>',
 }).map(([k, d]) => [k, svgIcon(d)]));
 // A server-sent icon key may be unknown to an old cached shell: draw nothing rather than break.
@@ -406,6 +412,7 @@ function skeleton(kind) {
     reports: `${b(40)}<div class="sk-row">${b(84)}${b(84)}${b(84)}</div>${b(220, ";border-radius:var(--radius)")}${b(180, ";border-radius:var(--radius)")}`,
     coach: `<div class="sk-chat">${b(64, ";width:78%")}${b(44, ";width:55%;align-self:flex-end")}${b(88, ";width:82%")}</div>`,
     profile: `${b(300, ";border-radius:var(--radius)")}${b(56, ";border-radius:var(--radius);margin-top:12px")}`,
+    workout: `${b(220, ";border-radius:var(--radius)")}${b(64, ";border-radius:var(--radius)")}${b(64, ";border-radius:var(--radius)")}`,
   }[kind] || "";
   return `<div class="sk" aria-busy="true" aria-label="Загрузка">${head}${body}</div>`;
 }
@@ -418,6 +425,7 @@ function showSkeleton(view) {
 const tabbar = $("#tabbar");
 function showTabs(active) {
   stopVoice(true);
+  releaseWake(); // every screen but the workout one has the tab bar
   const tab = (id, icon, label) => `<button data-tab="${id}" class="${active === id ? "on" : ""}">${icon}<span>${label}</span></button>`;
   tabbar.innerHTML = `
     ${tab("day", ICONS.diary, "Дневник")}
@@ -438,6 +446,7 @@ tabbar.addEventListener("click", (e) => {
 
 // Re-render whatever screen is open after something changed underneath it.
 function refreshView() {
+  if (state.view === "workout") return renderWorkout();
   if (state.view === "reports") return loadStats();
   if (state.view === "profile") return loadProfileView(state.profileSection);
   if (state.view === "onboarding") return renderOnboarding(state.onboardingStep + 1);
@@ -462,6 +471,7 @@ function renderDay() {
       d.toLocaleDateString("ru-RU", sameWeekday ? { weekday: "long" } : { weekday: "long", day: "numeric", month: "long" }),
       `<button class="icon" data-act="prev" aria-label="Предыдущий день">${ICONS.left}</button>
        <button class="icon" data-act="next" aria-label="Следующий день" ${isToday ? "disabled" : ""}>${ICONS.right}</button>`)}
+    ${isToday ? workoutBanner() : ""}
     <div class="card summary">
       <div class="sum-main">
         ${ring("kcal", t.kcal, g.kcal, "var(--accent)", 136, 13,
@@ -479,7 +489,7 @@ function renderDay() {
       </div>
       ${nutrientLine(t, state.dayData.refs)}
       ${activityLine(state.dayData.activity)}
-      ${workoutLines(state.dayData.workouts || [])}
+      ${workoutLines(state.dayData.workouts || [], isToday && !!currentWorkoutInfo())}
     </div>
     ${isToday ? quickTiles(state.dayData) : ""}
     ${meals.length
@@ -770,25 +780,39 @@ function activityLine(a) {
   </div>`;
 }
 
-// Workouts confirmed in the coach chat, under the movement line. Read-only offline: never queued.
+// Workouts under the movement line: confirmed in the coach chat, or done on the workout screen
+// (those open their sets). Read-only offline: never queued. The one in progress is the banner on
+// today's diary, and a line marked «идёт» on its own day otherwise.
 // Each value stays whole (a no-break space before its unit); lines wrap only between them.
 const workoutText = (w) => [esc(w.kind), `${r0(w.minutes)}\u00a0мин`, w.distance_km != null && `${gFmt(w.distance_km)}\u00a0км`,
   w.kcal != null && `${fmtInt(w.kcal)}\u00a0ккал`, w.avg_hr != null && `пульс\u00a0${r0(w.avg_hr)}`].filter(Boolean).join(" · ");
-function workoutLines(list) {
+const workoutSetsText = (w) => [esc(w.kind), `${w.exercises_count}\u00a0упр.`, `${w.sets_count}\u00a0${plural(w.sets_count, "подход", "подхода", "подходов")}`,
+  `${r0(w.minutes)}\u00a0мин`, w.kcal != null && `${fmtInt(w.kcal)}\u00a0ккал`].filter(Boolean).join(" · ");
+function workoutLines(list, bannerShown = false) {
+  list = bannerShown ? list.filter((w) => !w.in_progress) : list;
   if (!list.length) return "";
-  return `<div class="workouts" aria-label="Тренировки">${list.map((w) => `<div class="wk">
-    <span class="move-ico">${ICONS.dumbbell}</span>
-    <span class="grow">${w.time ? `<span class="muted">${esc(w.time)}</span> ` : ""}${workoutText(w)}</span>
-    <button class="ghost wk-del" data-workout-del="${w.id}" aria-label="Удалить тренировку">${ICONS.trash}</button>
-  </div>`).join("")}</div>`;
+  const time = (w) => (w.time ? `<span class="muted">${esc(w.time)}</span> ` : "");
+  return `<div class="workouts" aria-label="Тренировки">${list.map((w) => w.in_progress
+    ? `<div class="wk" data-act="wk-open" role="button" tabindex="0">
+        <span class="move-ico">${ICONS.dumbbell}</span>
+        <span class="grow">${time(w)}${esc(w.kind)} <span class="badge db">идёт</span></span>
+        <span class="move-ico muted">${ICONS.right}</span>
+      </div>`
+    : `<div class="wk ${w.sets_count ? "wk-open" : ""}" ${w.sets_count ? `data-workout-open="${w.id}" role="button" tabindex="0"` : ""}>
+        <span class="move-ico">${ICONS.dumbbell}</span>
+        <span class="grow">${time(w)}${w.sets_count ? workoutSetsText(w) : workoutText(w)}${w.source === "watch" ? ' <span class="badge">с часов</span>' : ""}</span>
+        <button class="ghost wk-del" data-workout-del="${w.id}" aria-label="Удалить тренировку">${ICONS.trash}</button>
+      </div>`).join("")}</div>`;
 }
 
 async function deleteWorkout(id) {
-  if (!confirm("Удалить эту тренировку?")) return;
+  if (!confirm("Удалить эту тренировку?")) return false;
   try {
     await api(`/api/workouts/${id}`, { method: "DELETE" });
+    if (wkLoad()?.id === id) wkDrop();
     loadDay();
-  } catch (err) { toast(err.message); }
+    return true;
+  } catch (err) { toast(err.message); return false; }
 }
 
 const PART_OF_DAY = [[5, "moon", "Перекус"], [11, "cup", "Завтрак"], [16, "bowl", "Обед"], [22, "plate", "Ужин"], [24, "apple", "Перекус"]];
@@ -968,6 +992,13 @@ app.addEventListener("click", (e) => {
     openRecap();
   } else if (act === "save-weight") {
     saveWeight();
+  } else if (act === "ex-history") {
+    const ex = state.training?.exercises.find((x) => x.id === Number(e.target.closest("[data-ex]").dataset.ex));
+    if (ex) openExerciseHistory(ex.id, ex.name, ex.measure);
+  } else if (act === "meas-add") {
+    openMeasureForm();
+  } else if (act === "meas-kind") {
+    openMeasureChart(e.target.closest("[data-kind]").dataset.kind);
   } else if (act === "add") {
     openAdd();
   } else if (act === "settings") {
@@ -978,7 +1009,7 @@ app.addEventListener("click", (e) => {
   }
 });
 app.addEventListener("keydown", (e) => {
-  if ((e.key === "Enter" || e.key === " ") && e.target.matches(".meal[data-meal]")) { e.preventDefault(); e.target.click(); }
+  if ((e.key === "Enter" || e.key === " ") && e.target.matches(".meal[data-meal], .wk[role=button]")) { e.preventDefault(); e.target.click(); }
 });
 // A thumbnail that is gone (kept N days) or fails to load leaves the icon under it visible.
 document.addEventListener("error", (e) => {
@@ -1000,13 +1031,18 @@ async function loadStats() {
   showSkeleton("reports");
   state.view = "reports";
   try {
-    const [stats, review, found, recap] = await Promise.all([
+    const [stats, review, found, recap, training, measures] = await Promise.all([
       api(`/api/stats?days=${state.statsDays}`),
       state.review ? Promise.resolve(state.review) : api("/api/review"),
       api("/api/insights").catch(() => []),
       api("/api/recap").catch(() => null),
+      // Extras: Reports open without them if they fail.
+      api("/api/training/summary").catch(() => null),
+      api("/api/measurements").catch(() => null),
     ]);
     state.recap = recap;
+    state.training = training;
+    state.measures = measures;
     state.stats = stats;
     state.review = review;
     state.insights = found;
@@ -1105,6 +1141,8 @@ function renderStats() {
         <button class="primary" data-act="save-weight" type="button">${todayW ? "Обновить" : "Записать"}</button>
       </form>
     </div>
+    ${measuresCard(state.measures)}
+    ${trainingCard(state.training)}
     ${energyCard(s)}
     <div class="card">
       <b>БЖУ в среднем за день</b>
@@ -1169,6 +1207,149 @@ function energyCard(s) {
     ${main}
     ${extra.length ? `<div class="energy-extra small muted">${extra.map((x) => `<div>${x}</div>`).join("")}</div>` : ""}
   </div>`;
+}
+
+// ---- training progress and body measurements on Reports ----
+
+// A line over points [{label, v}] spaced evenly: an exercise's sessions, a measurement's days.
+function lineChart(pts, fmt, label) {
+  if (pts.length < 2) return `<p class="muted small">${pts.length ? "Ещё одна запись — и появится график." : "Пока нет данных для графика."}</p>`;
+  const W = 320, H = 120, top = 12, bottom = 18, left = 6, right = 6;
+  const vs = pts.map((p) => p.v), span = Math.max(...vs) - Math.min(...vs) || 1;
+  const lo = Math.min(...vs) - span * 0.15, hi = Math.max(...vs) + span * 0.15;
+  const x = (i) => left + (W - left - right) * (i / (pts.length - 1));
+  const y = (v) => top + (H - top - bottom) * (1 - (v - lo) / (hi - lo));
+  const path = pts.map((p, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(p.v).toFixed(1)}`).join(" ");
+  const dots = pts.map((p, i) => `<circle cx="${x(i)}" cy="${y(p.v)}" r="${pts.length > 30 ? 2 : 3}"><title>${esc(p.label)}: ${esc(fmt(p.v))}</title></circle>`).join("");
+  const maxI = vs.indexOf(Math.max(...vs));
+  return `<svg class="chart line" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(label)}">
+    <line class="base" x1="0" x2="${W}" y1="${H - bottom}" y2="${H - bottom}"/>
+    <path d="${path}"/>${dots}
+    <text x="${Math.min(W - 40, Math.max(0, x(maxI) - 20))}" y="${y(vs[maxI]) - 5}">${esc(fmt(vs[maxI]))}</text>
+    <text x="0" y="${H - 4}">${esc(pts[0].label)}</text><text x="${W}" y="${H - 4}" text-anchor="end">${esc(pts.at(-1).label)}</text>
+  </svg>`;
+}
+
+// One number per session, as /api/training/summary compares them.
+const EX_VALUE = { weight_reps: "e1rm", reps: "best_reps", time: "max_seconds", distance: "minutes" };
+const exValue = (measure, h) => h[EX_VALUE[measure]] ?? (measure === "weight_reps" ? h.best_weight_kg ?? h.best_reps : null) ?? null;
+function exFmt(measure, v) {
+  if (v == null) return "—";
+  if (measure === "weight_reps") return `${dec(v)} кг`;
+  if (measure === "reps") return `${r0(v)} повт.`;
+  if (measure === "time") return v >= 60 ? clock(v * 1000) : `${r0(v)} с`;
+  return `${dec(v)} мин`;
+}
+const trendCls = (a, b) => (a == null || b == null || a === b ? "flat" : b > a ? "up" : "down");
+
+function weeksChart(weeks) {
+  const W = 320, H = 110, top = 14, bottom = 18, n = weeks.length;
+  const max = Math.max(3, ...weeks.map((w) => w.workouts));
+  const slot = W / n, bw = Math.min(26, slot - 8), base = H - bottom;
+  const bars = weeks.map((w, i) => {
+    const x = i * slot + (slot - bw) / 2, h = w.workouts ? Math.max(3, (base - top) * (w.workouts / max)) : 0;
+    return `<g class="b">${h ? `<rect x="${x}" y="${base - h}" width="${bw}" height="${h}" rx="${Math.min(4, h / 2)}"><title>${w.workouts} · ${w.minutes} мин · ${w.sets} ${setsWord(w.sets)}</title></rect>
+      <text x="${x + bw / 2}" y="${base - h - 3}" text-anchor="middle">${w.workouts}</text>` : ""}</g>`;
+  }).join("");
+  const tick = (i, anchor) => `<text x="${anchor === "start" ? i * slot : anchor === "end" ? (i + 1) * slot : (i + 0.5) * slot}" y="${H - 4}" text-anchor="${anchor}">${esc(shortDate(weeks[i].start))}</text>`;
+  return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Тренировок в неделю">
+    <line class="base" x1="0" x2="${W}" y1="${base}" y2="${base}"/>${bars}${tick(0, "start")}${tick(n - 1, "end")}</svg>`;
+}
+
+function trainingCard(t) {
+  const total = t?.weeks?.reduce((a, w) => a + w.workouts, 0) || 0;
+  if (!total) return "";
+  return `<div class="card">
+    <div class="row between"><b>Тренировки</b><span class="muted small">${total} за 8 недель</span></div>
+    ${weeksChart(t.weeks)}
+    <p class="muted small" style="margin:4px 0 0">Тренировок в неделю</p>
+    ${t.exercises.length ? `<div class="ex-progress">${t.exercises.map((e) => `<button class="ex-prog" data-act="ex-history" data-ex="${e.id}">
+      <span class="grow">${esc(e.name)}</span>
+      <span class="ex-prog-val ${trendCls(e.first, e.last)}">${e.first === e.last ? exFmt(e.measure, e.last) : `${exFmt(e.measure, e.first).replace(/ \S+$/, "")} → ${exFmt(e.measure, e.last)}`}</span>
+      <span class="muted">${ICONS.right}</span></button>`).join("")}</div>
+      <p class="muted small" style="margin:8px 0 0">За 90 дней, у силовых — расчётный максимум на 1 повтор.</p>` : ""}
+  </div>`;
+}
+
+let exHistory = null; // { id, name, measure, list }
+async function openExerciseHistory(id, name, measure) {
+  openSheet(`<div class="row between"><h2>${esc(name)}</h2><button class="ghost" data-close aria-label="Закрыть">${ICONS.close}</button></div>
+    <div id="ex-hist"><div class="skeleton"></div><div class="skeleton"></div></div>`);
+  let list;
+  try { list = await api(`/api/exercises/${id}/history`); } catch (err) {
+    const box = $("#ex-hist");
+    if (box) box.innerHTML = `<p class="muted small">${esc(err.status === 0 ? "Нет сети — история откроется, когда появится связь" : err.message)}</p>`;
+    return;
+  }
+  exHistory = { id, name, measure, list };
+  const box = $("#ex-hist");
+  if (!box) return;
+  if (!list.length) { box.innerHTML = '<p class="muted small">Завершённых подходов пока нет.</p>'; return; }
+  const pts = list.map((h) => ({ label: shortDate(h.date), v: exValue(measure, h) })).filter((p) => p.v != null);
+  const what = { weight_reps: "расчётный максимум на 1 повтор", reps: "лучший подход", time: "самое долгое удержание", distance: "минут за тренировку" }[measure];
+  box.innerHTML = `<p class="muted small" style="margin:0">${list.length} ${plural(list.length, "тренировка", "тренировки", "тренировок")} · график: ${what}</p>
+    ${lineChart(pts, (v) => exFmt(measure, v), name)}
+    <div class="hist-list">${list.slice().reverse().map((h) => `<div class="hist-row"><span class="muted">${esc(shortDate(h.date))}</span><span>${esc(h.sets)}</span></div>`).join("")}</div>`;
+}
+
+const cmFmt = (n) => String(r1(n)).replace(".", ",");
+const cmDelta = (d) => (Math.abs(d) < 0.05 ? "±0" : `${d > 0 ? "+" : "−"}${cmFmt(Math.abs(d))}`);
+
+function measuresCard(m) {
+  if (!m) return "";
+  const have = m.kinds.filter((k) => k.last);
+  if (!have.length) return `<button class="ghost-line block with-ico meas-empty" data-act="meas-add">${ICONS.plus}Записать замеры тела</button>`;
+  return `<div class="card">
+    <div class="row between"><b>Замеры</b><span class="muted small">${esc(shortDate(have.map((k) => k.last.date).sort().at(-1)))}</span></div>
+    <div class="meas-list">${have.map((k) => `<button class="ex-prog" data-act="meas-kind" data-kind="${k.kind}">
+      <span class="grow">${esc(k.label)}</span><b>${cmFmt(k.last.cm)} см</b>
+      ${k.previous ? `<span class="muted small meas-delta">${cmDelta(k.last.cm - k.previous.cm)}</span>` : ""}</button>`).join("")}</div>
+    <button class="block" data-act="meas-add" style="margin-top:10px">Записать замеры</button>
+  </div>`;
+}
+
+function openMeasureForm() {
+  const today = isoDate(new Date());
+  const kinds = state.measures?.kinds || [];
+  openSheet(`<div class="row between"><h2>Замеры тела</h2><button class="ghost" data-close aria-label="Закрыть">${ICONS.close}</button></div>
+    <p class="muted small" style="margin:0">Сантиметровой лентой, утром, в одних и тех же местах. Заполни только то, что мерил.</p>
+    <label for="meas-date">Дата</label><input id="meas-date" type="date" value="${today}" max="${today}">
+    <div class="meas-form">${kinds.map((k) => `<div><label for="meas-${k.kind}">${esc(k.label)}, см</label>
+      <input id="meas-${k.kind}" data-meas="${k.kind}" inputmode="decimal" autocomplete="off" placeholder="${k.last ? cmFmt(k.last.cm) : ""}"></div>`).join("")}</div>
+    <button class="primary block" data-meas-save style="margin-top:14px">Сохранить</button>`);
+}
+
+async function saveMeasures(btn) {
+  const values = {};
+  for (const input of sheetBody.querySelectorAll("[data-meas]")) {
+    const v = num(input.value);
+    if (v == null) continue;
+    if (!(v >= 10 && v <= 300)) return toast("Замер: от 10 до 300 см");
+    values[input.dataset.meas] = v;
+  }
+  if (!Object.keys(values).length) return toast("Впиши хотя бы один замер");
+  btn.disabled = true;
+  try {
+    state.measures = await api("/api/measurements", { method: "PUT", json: { date: $("#meas-date").value || undefined, values } });
+    closeSheet();
+    toast("Замеры записаны");
+    if (state.view === "reports" && state.stats) renderStats();
+  } catch (err) {
+    btn.disabled = false;
+    toast(err.status === 0 ? "Нужна сеть" : err.message);
+  }
+}
+
+function openMeasureChart(kind) {
+  const k = state.measures?.kinds.find((x) => x.kind === kind);
+  if (!k) return;
+  const pts = k.points.map((p) => ({ label: shortDate(p.date), v: p.cm }));
+  const change = k.first && k.last && k.first.date !== k.last.date ? `${cmDelta(k.last.cm - k.first.cm)} см с ${shortDate(k.first.date)}` : "";
+  openSheet(`<div class="row between"><h2>${esc(k.label)}</h2><button class="ghost" data-close aria-label="Закрыть">${ICONS.close}</button></div>
+    ${change ? `<p class="muted small" style="margin:0">${esc(change)}</p>` : ""}
+    ${lineChart(pts, (v) => `${cmFmt(v)} см`, k.label)}
+    <div class="hist-list">${k.points.slice().reverse().slice(0, 12).map((p) => `<div class="hist-row"><span class="muted">${esc(shortDate(p.date))}</span><span>${cmFmt(p.cm)} см</span></div>`).join("")}</div>
+    <button class="block" data-meas-new style="margin-top:12px">Записать замеры</button>`);
 }
 
 function insightsCard(list) {
@@ -1373,6 +1554,7 @@ function openAdd() {
   const stashKcal = stash ? r0(totalsOf(stash.draft.items).kcal) : 0;
   openSheet(`
     <div class="row between"><h2>Что съел?</h2><button class="ghost" data-close aria-label="Закрыть">${ICONS.close}</button></div>
+    ${workoutAddRow()}
     ${stash ? `<div class="resume"><button class="grow with-ico" id="resume">${ICONS.undo}<span>Вернуться к черновику: ${esc(stash.draft.title || "без названия")} · ${stashKcal} ккал</span></button>
       <button class="ghost" id="resume-drop" aria-label="Выбросить черновик">${ICONS.close}</button></div>` : ""}
     <div class="row add-search">
@@ -1490,6 +1672,7 @@ sheetBody.addEventListener("change", async (e) => {
 
 sheetBody.addEventListener("click", async (e) => {
   if (e.target.closest("[data-close]")) return closeSheet();
+  if (e.target.closest("#wk-go")) return currentWorkoutInfo() ? (closeSheet(), openWorkoutScreen()) : openWorkoutStart();
   const water = e.target.closest("[data-water]");
   if (water) return addWater(Number(water.dataset.water) * GLASS_ML);
   if (e.target.id === "manual") return openEditor({ title: "", items: [], comment: "" });
@@ -2437,7 +2620,7 @@ function renderProfileList(me, p) {
 
 // ---------- coach ----------
 
-const COACH_STARTERS = ["Что съесть на ужин, чтобы добрать белок?", "Оцени мой сегодняшний день", "Запиши: омлет из 3 яиц и кофе с молоком", "Запиши тренировку: 40 минут в зале",
+const COACH_STARTERS = ["Что съесть на ужин, чтобы добрать белок?", "Оцени мой сегодняшний день", "Запиши: омлет из 3 яиц и кофе с молоком", "Составь программу тренировок", "Дай тренировку на сегодня",
   "Почему вес стоит на месте?", "Как мне меньше есть вечером?"];
 
 // What the coach proposes to write: a card under its reply; nothing is saved until the tap.
@@ -2448,6 +2631,14 @@ const ACTION_UI = {
   log_weight: { icon: "scale", title: "Записать вес" },
   log_workout: { icon: "dumbbell", title: "Записать тренировку" },
   log_activity: { icon: "steps", title: "Записать активность" },
+  save_program: { icon: "dumbbell", title: "Сохранить программу", go: "Сохранить", done: "Программа сохранена", noDay: true },
+  plan_workout: { icon: "dumbbell", title: "Начать тренировку", go: "Начать", done: "Тренировка начата", noDay: true },
+};
+
+// «Жим штанги лёжа — 3×8–12 · 60 кг»: the name, and the target in grey.
+const planRow = (line) => {
+  const i = line.lastIndexOf(" — ");
+  return i < 0 ? `<li><span>${esc(line)}</span></li>` : `<li><span>${esc(line.slice(0, i))}</span><span class="muted">${esc(line.slice(i + 3))}</span></li>`;
 };
 
 function actionBody(a) {
@@ -2475,6 +2666,18 @@ function actionBody(a) {
       s.steps != null && `<b>${fmtInt(s.steps)}</b> ${plural(r0(s.steps), "шаг", "шага", "шагов")}`,
       s.active_kcal != null && `<b>${fmtInt(s.active_kcal)}</b> ккал активности`].filter(Boolean).join(" · ")}</div>`;
   }
+  if (a.type === "save_program") {
+    // A long program folds by day, the first one open.
+    const fold = s.days.length > 2 || s.days.reduce((n, d) => n + d.exercises.length, 0) > 8;
+    return `<div class="act-sub">${esc(s.name)}</div>${s.goal ? `<p class="small muted act-reason">${esc(s.goal)}</p>` : ""}
+      ${s.days.map((d, i) => fold
+        ? `<details class="act-day" ${i ? "" : "open"}><summary><b>${esc(d.name)}</b><span class="muted small">${d.exercises.length} упр.</span></summary>
+            <ul class="act-items">${d.exercises.map(planRow).join("")}</ul></details>`
+        : `<div class="act-day"><b>${esc(d.name)}</b><ul class="act-items">${d.exercises.map(planRow).join("")}</ul></div>`).join("")}`;
+  }
+  if (a.type === "plan_workout") {
+    return `<div class="act-sub">${esc(s.kind)}</div><ul class="act-items">${s.exercises.map(planRow).join("")}</ul>`;
+  }
   return "";
 }
 
@@ -2482,10 +2685,10 @@ function actionCard(m, a) {
   const ui = ACTION_UI[a.type];
   if (!ui) return ""; // a type an old cached shell doesn't know
   const foot = a.status === "pending"
-    ? `<div class="act-btns"><button class="primary grow" data-action-go="1">Записать</button><button class="grow" data-action-go="0">Не надо</button></div>`
+    ? `<div class="act-btns"><button class="primary grow" data-action-go="1">${ui.go || "Записать"}</button><button class="grow" data-action-go="0">Не надо</button></div>`
     : a.status === "done"
-      ? `<div class="act-status"><span class="with-ico">${ICONS.check}Записано в дневник</span>
-          <button class="link" data-action-day="${esc(a.summary.date || isoDate(new Date()))}">Открыть день</button></div>`
+      ? `<div class="act-status"><span class="with-ico">${ICONS.check}${a.summary?.merged_into ? "Добавлено к тренировке" : ui.done || "Записано в дневник"}</span>
+          ${ui.noDay ? "" : `<button class="link" data-action-day="${esc(a.summary.date || isoDate(new Date()))}">Открыть день</button>`}</div>`
       : '<div class="act-status"><span>Отклонено</span></div>';
   return `<div class="act ${a.status}" data-msg="${m.id}" data-action="${esc(a.id)}">
     <div class="act-head"><span class="act-ico">${ICONS[ui.icon]}</span><b>${ui.title}</b></div>
@@ -2507,6 +2710,9 @@ async function decideAction(card, accept) {
       // The diary and the norm changed underneath: the other tabs load fresh, the header numbers too.
       state.dayData = null; state.stats = null; state.profile = null;
       api("/api/me").then((me) => (state.me = me)).catch(() => {});
+      if (a.type === "save_program") toast("Программа сохранена. Запускай из „+“ → „Тренировка“");
+      if (a.type === "log_workout" && m.merged_into) toast("Добавлено к тренировке, записанной в приложении");
+      if (a.type === "plan_workout") openWorkoutScreen();
     }
   } catch (err) {
     if (err.status === 401) return renderAuth();
@@ -2794,7 +3000,8 @@ function renderHealth(h, token = null) {
         <li>«Команды» → «Автоматизация» → «+» → «Время суток»: 23:50, ежедневно, «Запускать сразу».</li>
         <li>«Найти образцы здоровья»: тип «Активная энергия», дата начала — «Сегодня». Затем «Вычислить статистику» → «Сумма».</li>
         <li>То же для типа «Шаги».</li>
-        <li>«Получить содержимое URL»: адрес выше, метод POST, заголовок Authorization со значением выше, тело JSON: <code>active_kcal</code> — первая сумма, <code>steps</code> — вторая (оба «Число»).</li>
+        <li><i>Необязательно, тренировки с часов:</i> «Найти тренировки» за сегодня → «Повторять с каждым» → внутри «Словарь»: <code>type</code> — Тип, <code>start</code> — Дата начала, <code>duration</code> — Длительность, <code>kcal</code> — Активная энергия, <code>distance</code> — Расстояние → «Добавить в переменную» <code>workouts</code>.</li>
+        <li>«Получить содержимое URL»: адрес выше, метод POST, заголовок Authorization со значением выше, тело JSON: <code>active_kcal</code> — первая сумма, <code>steps</code> — вторая (оба «Число»); если делал шаг с тренировками — ещё <code>workouts</code>: переменная <code>workouts</code> («Массив»).</li>
       </ol>
       <button class="block" id="health-done">Готово</button>`;
     box.querySelectorAll("[data-copy-text]").forEach((b) => b.addEventListener("click", async () => {
@@ -2807,7 +3014,7 @@ function renderHealth(h, token = null) {
     <b>Apple Watch и «Здоровье»</b>
     <p class="muted small" style="margin:4px 0 10px">${h.connected
       ? (h.last_day ? `Подключено. Последние данные — ${esc(dayLabel(h.last_day).toLowerCase())}.` : "Ключ выдан, данных пока не было.")
-      : "Команда на iPhone раз в день отправляет активные калории и шаги. Они появятся в дневнике, отчётах и обзоре недели. Вес пиши в приложении."}</p>
+      : "Команда на iPhone раз в день отправляет активные калории и шаги, а по желанию и тренировки с часов. Они появятся в дневнике, отчётах и обзоре недели; тренировка с часов приклеится к той, что записана в приложении. Вес пиши в приложении."}</p>
     <button class="block" id="health-token">${h.connected ? "Выдать новый ключ" : "Подключить"}</button>
     ${h.connected ? '<button class="block danger" id="health-off" style="margin-top:8px">Отключить</button>' : ""}`;
   $("#health-token").onclick = async () => {
@@ -2923,6 +3130,817 @@ async function renderAdmin() {
   } catch (err) { box.innerHTML = `<div class="error">${esc(err.message)}</div>`; }
 }
 
+// ---------- workout: sets, a stopwatch, rest ----------
+// The workout in progress lives on this device too (localStorage): the server's copy with the sets
+// still in the offline queue on top, plus where the user is in the cycle. Every clock is computed
+// from a stored moment (workout start, set start, end of rest), so a reload or a locked screen
+// loses nothing. Sets are written by a key made here (PUT …/sets/<key>): a retry is harmless,
+// so they go through the offline queue; starting, adding exercises and finishing need the network.
+
+const MUSCLES = ["грудь", "спина", "ноги", "плечи", "руки", "кор", "всё тело", "кардио"];
+const MEASURE_LABEL = { weight_reps: "Вес × повторы", reps: "Повторы", time: "Время", distance: "Кардио" };
+const REST_CHOICES = [30, 45, 60, 90, 120, 180, 240];
+const REST_STEP = 30;
+const BEEP_LATE_MS = 30000; // coming back long after the rest ended: no stale beep
+
+let wk = null;   // the workout in progress, as this device knows it
+let wkUi = {};   // { active, setStart, setWe, entry: { we, started, finished }, restUntil, restBeeped }
+let wkPushed = false; // this page pushed #workout onto the history, so Back can pop it
+
+const clock = (ms) => {
+  const t = Math.max(0, Math.floor(ms / 1000)), h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, sec = t % 60;
+  return `${h ? `${h}:${String(m).padStart(2, "0")}` : m}:${String(sec).padStart(2, "0")}`;
+};
+const dec = (n) => (n == null || n === "" ? "" : String(Math.round(n * 100) / 100).replace(".", ","));
+const num = (v) => { const t = String(v ?? "").trim().replace(",", "."); return t ? Number(t) : null; };
+const isoOf = (ms) => (ms ? new Date(ms).toISOString() : null);
+const restLabel = (s) => (s < 60 ? `${s} сек` : s % 60 ? clock(s * 1000) : `${s / 60} мин`);
+const setsWord = (n) => plural(n, "подход", "подхода", "подходов");
+
+function wkSave() { store("workout", wk ? { data: wk, ui: wkUi } : null); }
+function wkLoad() {
+  if (!wk) { const s = readStored("workout", null); if (s?.data) { wk = s.data; wkUi = s.ui || {}; } }
+  return wk;
+}
+function wkDrop() { wk = null; wkUi = {}; wkSave(); }
+
+// The server's workout with this device's unsent set writes applied, like dayWithQueue.
+function withQueuedSets(data) {
+  const d = structuredClone(data);
+  const prefix = `/api/workouts/${d.id}/sets/`;
+  for (const e of readQueue()) {
+    if (!e.path.startsWith(prefix)) continue;
+    const key = e.path.slice(prefix.length);
+    for (const x of d.exercises) x.sets = x.sets.filter((st) => st.client_key !== key);
+    if (e.method === "PUT") d.exercises.find((x) => x.id === e.json.workout_exercise_id)?.sets.push({ ...e.json, client_key: key, queued: true });
+  }
+  for (const x of d.exercises) x.sets.sort((a, b) => a.set_no - b.set_no);
+  return d;
+}
+
+function wkAdopt(data) {
+  const same = wkLoad() && wk.id === data.id && wk.started_at === data.started_at;
+  wk = withQueuedSets(data);
+  if (!same) wkUi = {};
+  wkSave();
+}
+
+// What the diary and the «+» sheet show as going on: today's day data, else this device's copy.
+function currentWorkoutInfo() {
+  const fromDay = state.dayData?.workouts?.find((w) => w.in_progress && w.started_at);
+  if (fromDay) return fromDay;
+  const local = wkLoad();
+  return local?.in_progress ? local : null;
+}
+// A fresh day from the server without this device's workout on it: it was finished or deleted elsewhere.
+function wkForgetIfGone(day) {
+  const local = wkLoad();
+  if (local && local.day === day.date && !day.workouts.some((w) => w.id === local.id && w.in_progress)) wkDrop();
+}
+
+const sinceHtml = (iso) => `<span data-from="${Date.parse(iso)}">${clock(Date.now() - Date.parse(iso))}</span>`;
+function workoutBanner() {
+  const w = currentWorkoutInfo();
+  if (!w) return "";
+  return `<button class="card wk-banner" data-act="wk-open">
+    <span class="wk-banner-ico">${ICONS.dumbbell}</span>
+    <span class="grow"><b>Идёт тренировка</b><span class="muted small">${esc(w.kind)} · ${sinceHtml(w.started_at)}</span></span>
+    <span class="wk-banner-go">Продолжить</span>
+  </button>`;
+}
+function workoutAddRow() {
+  const w = currentWorkoutInfo();
+  return `<button class="wk-add with-ico" id="wk-go">${ICONS.dumbbell}<span class="grow">${w ? `Продолжить тренировку · ${sinceHtml(w.started_at)}` : "Тренировка"}</span>${ICONS.right}</button>`;
+}
+
+// ---- clocks, sound, screen ----
+
+let audioCtx = null;
+function wakeAudio() { // a sound may only start after a tap: unlock it on every tap on the screen
+  try {
+    audioCtx ??= new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === "suspended") audioCtx.resume();
+  } catch { audioCtx = null; }
+}
+function beep() {
+  if (!audioCtx) return;
+  const t = audioCtx.currentTime;
+  for (const [at, f] of [[0, 880], [0.22, 880], [0.44, 1320]]) {
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+    o.frequency.value = f;
+    o.connect(g).connect(audioCtx.destination);
+    g.gain.setValueAtTime(0.0001, t + at);
+    g.gain.exponentialRampToValueAtTime(0.35, t + at + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + at + 0.16);
+    o.start(t + at);
+    o.stop(t + at + 0.18);
+  }
+}
+
+function tickClocks() {
+  const now = Date.now();
+  for (const el of document.querySelectorAll("[data-from]")) el.textContent = clock(now - Number(el.dataset.from));
+  if (!wk || !wkUi.restUntil) return;
+  const left = wkUi.restUntil - now;
+  for (const el of document.querySelectorAll("[data-rest]")) el.textContent = left > 0 ? clock(left + 999) : `+${clock(-left)}`;
+  $("#wk-rest")?.classList.toggle("over", left <= 0);
+  if (left <= 0 && !wkUi.restBeeped) {
+    wkUi.restBeeped = true;
+    wkSave();
+    if (-left < BEEP_LATE_MS) { beep(); navigator.vibrate?.([200, 100, 200]); }
+  }
+}
+setInterval(tickClocks, 1000);
+
+let wakeLock = null;
+async function holdWake() {
+  if (state.view !== "workout" || document.visibilityState !== "visible" || wakeLock) return;
+  try {
+    wakeLock = (await navigator.wakeLock?.request("screen")) ?? null;
+    wakeLock?.addEventListener("release", () => { wakeLock = null; });
+  } catch { wakeLock = null; }
+}
+function releaseWake() { wakeLock?.release().catch(() => {}); wakeLock = null; }
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState !== "visible" || state.view !== "workout") return;
+  holdWake(); // the system drops the lock whenever the page hides
+  tickClocks();
+});
+
+// ---- the screen ----
+
+async function openWorkoutScreen(fresh = null) {
+  if (location.hash !== "#workout") { history.pushState({ workout: true }, "", "#workout"); wkPushed = true; }
+  stopVoice(true);
+  tabbar.hidden = true;
+  state.view = "workout";
+  if (fresh) wkAdopt(fresh);
+  else {
+    const had = wkLoad();
+    if (had) renderWorkout(); else app.innerHTML = skeleton("workout");
+    try {
+      const cur = await api("/api/workouts/current");
+      if (!cur) { wkDrop(); toast("Тренировка уже завершена"); return wkExit(); }
+      wkAdopt(cur);
+    } catch (err) {
+      if (err.status === 401) return renderAuth();
+      if (err.status !== 0 || !had) { toast(err.status === 0 ? "Нет сети — открыть тренировку не вышло" : err.message); return wkExit(); }
+    }
+  }
+  if (state.view !== "workout") return;
+  renderWorkout();
+  holdWake();
+}
+
+// What to show over the diary once the workout screen is left (the summary after «Завершить»):
+// leaving may go through popstate, which closes any open sheet.
+let wkAfterExit = null;
+function runAfterExit() { const f = wkAfterExit; wkAfterExit = null; f?.(); }
+
+function wkExit() {
+  releaseWake();
+  if (wkPushed && history.state?.workout) { wkPushed = false; history.back(); return; } // popstate opens the diary
+  history.replaceState(null, "", "/");
+  loadDay();
+  runAfterExit();
+}
+window.addEventListener("popstate", () => {
+  if (state.view === "workout" && location.hash !== "#workout") {
+    wkPushed = false;
+    releaseWake();
+    if (!sheet.hidden) closeSheet();
+    loadDay();
+    runAfterExit();
+  } else if (state.view !== "workout" && location.hash === "#workout" && state.me) {
+    openWorkoutScreen();
+  }
+});
+
+async function wkSync() {
+  if (!wkLoad()) return;
+  try {
+    const data = await api(`/api/workouts/${wk.id}`);
+    if (!data.in_progress) throw new ApiError(404, "");
+    wkAdopt(data);
+    if (state.view === "workout" && !wkUi.entry && sheet.hidden) renderWorkout();
+  } catch (err) {
+    if (err.status !== 404) return;
+    wkDrop();
+    if (state.view === "workout") { toast("Тренировка уже завершена или удалена"); wkExit(); }
+  }
+}
+
+const wkBusyWe = () => (wkUi.setStart ? wkUi.setWe : wkUi.entry?.we) ?? null;
+function wkActive() {
+  const list = wk.exercises, busy = wkBusyWe();
+  if (busy != null && list.some((x) => x.id === busy)) wkUi.active = busy;
+  let a = list.find((x) => x.id === wkUi.active);
+  if (!a) {
+    a = list.find((x) => !x.skipped && x.sets.length < (x.target_sets || 1)) || list.find((x) => !x.skipped) || list[0];
+    wkUi.active = a?.id;
+  }
+  return a;
+}
+
+function setText(m, st) {
+  if (m === "weight_reps") return st.weight_kg != null ? `${dec(st.weight_kg)}×${st.reps ?? "–"}` : `${st.reps ?? "–"}`;
+  if (m === "reps") return `${st.reps ?? "–"}`;
+  if (m === "time") return clock((st.seconds || 0) * 1000);
+  return [st.seconds != null && (st.seconds < 60 ? clock(st.seconds * 1000) : `${r0(st.seconds / 60)} мин`), st.distance_km != null && `${dec(st.distance_km)} км`].filter(Boolean).join(" · ") || "–";
+}
+
+function targetText(x) {
+  const m = x.exercise.measure;
+  const reps = x.reps_min != null && x.reps_max != null && x.reps_min !== x.reps_max ? `${x.reps_min}–${x.reps_max}` : x.reps_max ?? x.reps_min;
+  if (m === "time") return [x.target_sets, x.target_seconds != null && clock(x.target_seconds * 1000)].filter(Boolean).join("×");
+  if (m === "distance") return [x.target_distance_km != null && `${dec(x.target_distance_km)} км`, x.target_seconds != null && `${r0(x.target_seconds / 60)} мин`].filter(Boolean).join(" · ");
+  const count = x.target_sets && reps != null ? `${x.target_sets}×${reps}` : x.target_sets ? `${x.target_sets} ${setsWord(x.target_sets)}` : reps != null ? `${reps} повт.` : "";
+  return [count, m === "weight_reps" && x.target_weight_kg != null && `${dec(x.target_weight_kg)} кг`].filter(Boolean).join(" · ");
+}
+
+const previousText = (x) => (x.previous?.length
+  ? `${x.previous.map((st) => setText(x.exercise.measure, st)).join(", ")}${x.previous_date ? ` (${shortDate(x.previous_date)})` : ""}` : "");
+
+// The entry fields, shared by the panel after «Закончил» and the set editor sheet.
+function entryFields(m, v) {
+  const field = (f, label, value, step, mode = "numeric", extra = "") => `<div class="st-field"><span class="muted small">${label}</span>
+    <div class="stepper"><button type="button" data-step="${-step}" aria-label="Меньше">${ICONS.minus}</button>
+    <input data-f="${f}" inputmode="${mode}" value="${esc(value ?? "")}" autocomplete="off" aria-label="${label}" ${extra}>
+    <button type="button" data-step="${step}" aria-label="Больше">${ICONS.plus}</button></div></div>`;
+  if (m === "weight_reps") return field("reps", "Повторы", v.reps, 1) + field("weight", "Вес, кг", dec(v.weight_kg), 2.5, "decimal");
+  if (m === "reps") return field("reps", "Повторы", v.reps, 1);
+  if (m === "time") return field("sec", "Секунды", v.seconds, 5);
+  // Minutes shown rounded; left as they are, the exact stopwatch seconds are kept.
+  return field("min", "Минуты", v.seconds != null ? dec(v.seconds / 60) : "", 1, "decimal", v.seconds != null ? `data-exact="${r0(v.seconds)}"` : "")
+    + field("km", "Км (необязательно)", dec(v.distance_km), 0.5, "decimal");
+}
+
+function readEntry(root, m) {
+  const input = (f) => root.querySelector(`[data-f="${f}"]`);
+  const bad = (msg) => { toast(msg); return null; };
+  const out = { weight_kg: null, reps: null, seconds: null, distance_km: null };
+  if (m === "weight_reps" || m === "reps") {
+    out.reps = num(input("reps").value);
+    if (!(Number.isInteger(out.reps) && out.reps >= 1 && out.reps <= 1000)) return bad("Повторы: целое число от 1 до 1000");
+    if (m === "weight_reps") {
+      out.weight_kg = num(input("weight").value);
+      if (out.weight_kg != null && !(out.weight_kg >= 0 && out.weight_kg <= 1000)) return bad("Вес: от 0 до 1000 кг");
+    }
+  } else if (m === "time") {
+    out.seconds = num(input("sec").value);
+    if (!(out.seconds >= 1 && out.seconds <= 86400)) return bad("Укажи секунды");
+    out.seconds = Math.round(out.seconds);
+  } else {
+    const mi = input("min"), min = num(mi.value);
+    out.seconds = mi.dataset.exact && mi.value === mi.defaultValue ? Number(mi.dataset.exact) : min == null ? null : Math.round(min * 60);
+    out.distance_km = num(input("km").value);
+    if (out.seconds != null && !(out.seconds >= 0 && out.seconds <= 86400)) return bad("Время: до 24 часов");
+    if (out.distance_km != null && !(out.distance_km >= 0 && out.distance_km <= 1000)) return bad("Расстояние: до 1000 км");
+    if (!out.seconds && !out.distance_km) return bad("Укажи время или расстояние");
+  }
+  return out;
+}
+
+document.addEventListener("click", (e) => {
+  const b = e.target.closest(".stepper [data-step]");
+  if (!b) return;
+  const input = b.closest(".stepper").querySelector("input");
+  const v = num(input.value);
+  const next = Math.max(0, Math.round(((Number.isFinite(v) ? v : 0) + Number(b.dataset.step)) * 100) / 100);
+  input.value = input.inputMode === "decimal" ? dec(next) : String(next);
+});
+
+// What the entry panel starts from: the same set last time, else this time's previous set, else the target.
+function entryDefaults(x, entry) {
+  const own = x.sets.at(-1), prev = x.previous || [], same = prev[x.sets.length] || null;
+  const run = entry.started && entry.finished ? Math.round((entry.finished - entry.started) / 1000) : null;
+  return {
+    reps: same?.reps ?? own?.reps ?? x.reps_max ?? x.reps_min ?? "",
+    weight_kg: own?.weight_kg ?? x.target_weight_kg ?? same?.weight_kg ?? prev.at(-1)?.weight_kg ?? null,
+    seconds: run ?? (x.exercise.measure === "time" ? own?.seconds ?? x.target_seconds ?? same?.seconds : null) ?? null,
+    distance_km: null,
+  };
+}
+
+function exerciseCard(x, active) {
+  const m = x.exercise.measure, n = x.sets.length;
+  const meta = x.skipped ? '<span class="badge">пропущено</span>'
+    : n ? `${x.target_sets ? `${n}/${x.target_sets}` : `${n} ${setsWord(n)}`}: ${x.sets.map((st) => setText(m, st)).join(" · ")}`
+      : esc(targetText(x) || x.exercise.muscle);
+  const head = `<div class="wkx-head" data-act="wk-pick" role="button" tabindex="0">
+    <div class="grow"><b>${esc(x.exercise.name)}</b><div class="muted small">${active ? esc(x.exercise.muscle) : meta}</div></div>
+    <button class="ghost" data-act="wk-menu" aria-label="Действия с упражнением">${ICONS.more}</button>
+  </div>`;
+  if (!active) return `<div class="card wkx ${x.skipped ? "skipped" : ""}" data-wkx="${x.id}">${head}</div>`;
+  const target = targetText(x), prev = previousText(x);
+  const busyHere = wkBusyWe() === x.id;
+  let action;
+  if (x.skipped) {
+    action = `<button class="block" data-act="wk-unskip">Вернуть упражнение</button>`;
+  } else if (busyHere && wkUi.entry) {
+    action = `<div class="wk-entry">${entryFields(m, entryDefaults(x, wkUi.entry))}
+      <div class="row wk-entry-btns"><button class="ghost-line" data-act="wk-entry-cancel">Отмена</button>
+      <button class="primary grow" data-act="wk-entry-save">Записать</button></div></div>`;
+  } else if (busyHere && wkUi.setStart) {
+    action = `<div class="wk-run"><div class="wk-big" data-from="${wkUi.setStart}">${clock(Date.now() - wkUi.setStart)}</div>
+      <button class="primary block wk-main" data-act="wk-end">Закончил</button></div>`;
+  } else {
+    action = `<button class="primary block wk-main" data-act="wk-start">${m === "distance" ? "Начать" : n ? "Начать следующий подход" : "Начать подход"}</button>
+      <button class="ghost-line block" data-act="wk-manual">${m === "distance" ? "Записать вручную" : "Добавить подход вручную"}</button>`;
+  }
+  return `<div class="card wkx on ${x.skipped ? "skipped" : ""}" data-wkx="${x.id}">${head}
+    ${target ? `<div class="small wkx-line"><span class="muted">Цель:</span> ${esc(target)}${x.progress ? ` ${upMark(x.progress.step, " к прошлому разу")}` : ""}</div>` : ""}
+    ${x.note ? `<div class="small muted wkx-line wkx-note">${esc(x.note)}</div>` : ""}
+    ${prev ? `<div class="small muted wkx-line">В прошлый раз: ${esc(prev)}</div>` : ""}
+    ${n ? `<div class="wk-sets">${x.sets.map((st, i) => `<button class="wk-set ${st.queued ? "queued" : ""}" data-act="wk-set" data-key="${esc(st.client_key)}">
+      <span class="muted">${i + 1}</span> ${setText(m, st)}</button>`).join("")}</div>` : ""}
+    ${action}
+  </div>`;
+}
+
+function renderWorkout() {
+  if (state.view !== "workout" || !wkLoad()) return;
+  const active = wkActive(), n = wk.exercises.reduce((a, x) => a + x.sets.length, 0);
+  app.innerHTML = `
+    <div id="net-slot">${netBannerHtml()}</div>
+    <header class="top">
+      <button class="icon back" data-act="wk-back" aria-label="В дневник">${ICONS.left}</button>
+      <div class="grow"><h1>${esc(wk.kind)}</h1><div class="muted small">${sinceHtml(wk.started_at)} · ${n} ${setsWord(n)}</div></div>
+      <button class="primary" data-act="wk-finish">Завершить</button>
+    </header>
+    ${wkUi.restUntil ? `<div class="card wk-rest" id="wk-rest">
+      <div class="row between"><span class="muted">Отдых</span><b class="wk-rest-time" data-rest></b></div>
+      <div class="row wk-rest-btns"><button data-act="wk-rest-minus">−${REST_STEP} сек</button><button data-act="wk-rest-plus">+${REST_STEP} сек</button>
+        <button class="grow" data-act="wk-rest-skip">Пропустить</button></div>
+    </div>` : ""}
+    ${wk.exercises.map((x) => exerciseCard(x, x === active)).join("")
+      || `<div class="empty"><div class="empty-ico">${ICONS.dumbbell}</div><b>Пока без упражнений</b><p>Добавь первое — и начинай подход.</p></div>`}
+    <button class="block with-ico wk-add-ex" data-act="wk-add-ex">${ICONS.plus}Добавить упражнение</button>`;
+  tickClocks();
+}
+
+// A set on the screen at once, to the server when it can (the queue keeps the order).
+function wkPutSet(st) {
+  const set = { ...st };
+  delete set.queued;
+  for (const x of wk.exercises) x.sets = x.sets.filter((o) => o.client_key !== set.client_key);
+  const x = wk.exercises.find((o) => o.id === set.workout_exercise_id);
+  if (!x) return;
+  x.sets.push(set);
+  x.sets.sort((a, b) => a.set_no - b.set_no);
+  wkSave();
+  const json = { ...set };
+  delete json.client_key;
+  quickWrite(`/api/workouts/${wk.id}/sets/${set.client_key}`, { method: "PUT", json, label: "подход", inOrder: true, quiet: true })
+    .then(() => updateNetBanner()).catch((err) => toast(err.message));
+}
+function wkDeleteSet(key) {
+  for (const x of wk.exercises) x.sets = x.sets.filter((o) => o.client_key !== key);
+  wkSave();
+  quickWrite(`/api/workouts/${wk.id}/sets/${key}`, { method: "DELETE", label: "удаление подхода", inOrder: true, quiet: true })
+    .catch((err) => toast(err.message));
+}
+
+function saveEntry(x) {
+  const vals = readEntry(app.querySelector(".wk-entry"), x.exercise.measure);
+  if (!vals) return;
+  const ent = wkUi.entry;
+  wkPutSet({ client_key: newKey(), workout_exercise_id: x.id, set_no: Math.max(0, ...x.sets.map((st) => st.set_no)) + 1, ...vals,
+    started_at: isoOf(ent.started), finished_at: isoOf(ent.finished) });
+  wkUi.entry = null;
+  if (x.exercise.measure !== "distance" && x.rest_s > 0) { wkUi.restUntil = Date.now() + x.rest_s * 1000; wkUi.restBeeped = false; }
+  if (x.target_sets && x.sets.length >= x.target_sets) {
+    const next = wk.exercises.find((o) => o !== x && !o.skipped && o.sets.length < (o.target_sets || 1));
+    if (next) wkUi.active = next.id;
+  }
+  wkSave();
+  renderWorkout();
+}
+
+// Changes to the exercise list go to the server first: they need the network.
+async function wkChange(path, method, json, okText = "") {
+  try {
+    wkAdopt(await api(path, { method, json }));
+    if (okText) toast(okText);
+    return true;
+  } catch (err) {
+    toast(err.status === 0 ? "Нужна сеть — подходы при этом можно записывать и без неё" : err.message);
+    return false;
+  }
+}
+
+app.addEventListener("click", (e) => {
+  const act = e.target.closest("[data-act]")?.dataset.act;
+  if (act === "wk-open") return openWorkoutScreen();
+  const log = e.target.closest("[data-workout-open]");
+  if (log && !e.target.closest("[data-workout-del]")) return openWorkoutLog(Number(log.dataset.workoutOpen));
+  if (state.view !== "workout" || !act?.startsWith("wk-") || !wk) return;
+  wakeAudio();
+  const card = e.target.closest("[data-wkx]");
+  const x = card && wk.exercises.find((o) => o.id === Number(card.dataset.wkx));
+  const busy = wkBusyWe();
+  if (act === "wk-back") return wkExit();
+  if (act === "wk-finish") return openWorkoutFinish();
+  if (act === "wk-add-ex") return openExercisePicker();
+  if (act === "wk-rest-plus" || act === "wk-rest-minus") {
+    wkUi.restUntil = act === "wk-rest-plus" ? Math.max(Date.now(), wkUi.restUntil) + REST_STEP * 1000 : wkUi.restUntil - REST_STEP * 1000;
+    if (wkUi.restUntil > Date.now()) wkUi.restBeeped = false;
+    wkSave();
+    return tickClocks();
+  }
+  if (act === "wk-rest-skip") { wkUi.restUntil = null; wkSave(); return renderWorkout(); }
+  if (!x) return;
+  if (act === "wk-menu") return openExerciseMenu(x);
+  if (act === "wk-pick") {
+    if (busy != null && busy !== x.id) return toast("Сначала закончи подход");
+    wkUi.active = x.id;
+    wkSave();
+    renderWorkout();
+    return $(`[data-wkx="${x.id}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }
+  if (act === "wk-unskip") return wkChange(`/api/workouts/${wk.id}/exercises/${x.id}`, "PUT", { skipped: false }).then(renderWorkout);
+  if (act === "wk-start") {
+    Object.assign(wkUi, { setStart: Date.now(), setWe: x.id, entry: null, restUntil: null }); // a new set ends the rest
+  } else if (act === "wk-end") {
+    wkUi.entry = { we: x.id, started: wkUi.setStart, finished: Date.now() };
+    wkUi.setStart = null;
+  } else if (act === "wk-manual") {
+    wkUi.entry = { we: x.id, started: null, finished: null };
+  } else if (act === "wk-entry-cancel") {
+    wkUi.entry = null;
+  } else if (act === "wk-entry-save") {
+    return saveEntry(x);
+  } else if (act === "wk-set") {
+    const st = x.sets.find((o) => o.client_key === e.target.closest("[data-key]").dataset.key);
+    return st && openSetEditor(wk, x, st);
+  } else return;
+  wkSave();
+  renderWorkout();
+});
+app.addEventListener("keydown", (e) => {
+  if ((e.key === "Enter" || e.key === " ") && e.target.matches(".wkx-head")) { e.preventDefault(); e.target.click(); }
+});
+
+// ---- sheets: start, add an exercise, exercise menu, a set, finish, the log ----
+
+async function startWorkout(json, btn) {
+  btn.disabled = true;
+  try {
+    const w = await api("/api/workouts", { method: "POST", json });
+    closeSheet();
+    if (w.resumed) toast("Тренировка уже идёт — продолжаем её");
+    await openWorkoutScreen(w);
+    if (!w.exercises.length) openExercisePicker();
+  } catch (err) {
+    btn.disabled = false;
+    toast(err.status === 0 ? "Чтобы начать тренировку, нужна сеть" : err.message);
+  }
+}
+
+// The program made with the coach: its days, the one picked to start (the next one by default).
+let wkProg = null; // { program, day }
+
+// A program exercise read like a workout one, with today's suggested weight as the target.
+const progTarget = (pe) => targetText({ exercise: pe.exercise, target_sets: pe.sets, reps_min: pe.reps_min, reps_max: pe.reps_max,
+  target_weight_kg: pe.suggested?.weight_kg ?? pe.weight_kg, target_seconds: pe.seconds, target_distance_km: pe.distance_km });
+const upMark = (step, tail = "") => `<span class="wk-up">↑ +${dec(step)} кг${tail}</span>`;
+
+function programCard() {
+  const p = wkProg.program, day = p.days.find((d) => d.id === wkProg.day) || p.days[0];
+  return `<div class="card wk-prog">
+    <div class="row between"><b>${esc(p.name)}</b><span class="muted small">${p.days.length} ${plural(p.days.length, "день", "дня", "дней")}</span></div>
+    ${p.days.length > 1 ? `<div class="wk-days">${p.days.map((d) => `<button class="chip-btn ${d.id === day.id ? "on" : ""}" data-wk-day="${d.id}">
+      <span>${esc(d.name)}</span>${d.last_done ? `<small>был ${shortDate(d.last_done)}</small>` : ""}</button>`).join("")}</div>` : ""}
+    <ul class="act-items wk-prog-list">${day.exercises.map((pe) => `<li><span>${esc(pe.exercise.name)}</span>
+      <span class="muted">${esc(progTarget(pe))}${pe.suggested?.reason === "up" ? ` ${upMark(pe.suggested.step)}` : ""}</span></li>`).join("")}</ul>
+    <button class="primary block" data-wk-day-start="${day.id}">Начать: ${esc(day.name)}</button>
+    <div class="row wk-prog-links"><button class="link" data-wk-prog-edit>Изменить с коучем</button>
+      <button class="link muted" data-wk-prog-stop>Остановить программу</button></div>
+  </div>`;
+}
+
+async function openWorkoutStart() {
+  openSheet(`
+    <div class="row between"><h2>Тренировка</h2><button class="ghost" data-close aria-label="Закрыть">${ICONS.close}</button></div>
+    <div id="wk-prog"><div class="skeleton"></div></div>
+    <button class="primary block with-ico wk-new" data-wk-new>${ICONS.plus}Пустая тренировка</button>
+    <div id="wk-last"><div class="skeleton"></div><div class="skeleton"></div></div>`);
+  const [prog, last] = await Promise.allSettled([api("/api/program"), api("/api/workouts/last")]);
+  const failed = (r) => `<p class="muted small">${esc(r.reason.status === 0 ? "Нет сети — начать тренировку можно, когда появится связь" : r.reason.message)}</p>`;
+  const progBox = $("#wk-prog");
+  if (progBox) {
+    wkProg = prog.status === "fulfilled" && prog.value ? { program: prog.value, day: prog.value.next_day_id } : null;
+    progBox.innerHTML = wkProg ? programCard()
+      : prog.status === "fulfilled" ? `<button class="wk-add with-ico" data-wk-prog-new>${ICONS.sparkle}<span class="grow">Составить программу с коучем</span>${ICONS.right}</button>`
+        : "";
+    // With a program its day is the main button; an empty workout steps back.
+    if (wkProg) $("[data-wk-new]")?.classList.remove("primary");
+  }
+  let html;
+  if (last.status === "fulfilled") {
+    const list = last.value;
+    html = list.length ? `<h3 class="sub">Повторить</h3>${list.map((w) => `<div class="recent">
+      <div class="recent-main"><span class="grow"><b>${esc(w.kind)}</b>
+        <span class="small muted">${shortDate(w.day)} · ${r0(w.minutes)} мин · ${esc(w.exercises.join(", "))}</span></span></div>
+      <button class="wk-repeat" data-wk-repeat="${w.id}">Повторить</button></div>`).join("")}` : "";
+  } else html = failed(last);
+  const box = $("#wk-last");
+  if (box) box.innerHTML = html;
+}
+
+// To the coach from a sheet: a question sent at once (a new program, a workout review), or text left to finish typing.
+async function openCoachWith(text, send) {
+  closeSheet();
+  await loadCoach();
+  if (state.view !== "coach") return;
+  if (send) return sendCoach(text);
+  const ta = $("#coach-text");
+  if (!ta || ta.disabled) return;
+  ta.value = text;
+  ta.oninput?.();
+  ta.focus();
+  ta.setSelectionRange(text.length, text.length);
+}
+
+async function stopProgram(btn) {
+  if (!confirm("Остановить программу? Тренировки по ней останутся в дневнике.")) return;
+  btn.disabled = true;
+  try {
+    await api("/api/program", { method: "DELETE" });
+    toast("Программа остановлена");
+    openWorkoutStart();
+  } catch (err) {
+    btn.disabled = false;
+    toast(err.status === 0 ? "Нужна сеть" : err.message);
+  }
+}
+
+let exResults = [], exTimer = null, exQuery = "";
+function openExercisePicker() {
+  openSheet(`
+    <div class="row between"><h2>Упражнение</h2><button class="ghost" data-close aria-label="Закрыть">${ICONS.close}</button></div>
+    <span class="search-field">${ICONS.search}<input id="ex-q" type="search" placeholder="Найти упражнение" aria-label="Найти упражнение" autocomplete="off" enterkeyhint="search"></span>
+    <div id="ex-results" class="ex-results"><div class="skeleton"></div><div class="skeleton"></div></div>`);
+  searchExercises("");
+}
+function searchExercises(q) {
+  clearTimeout(exTimer);
+  exQuery = q;
+  exTimer = setTimeout(async () => {
+    try {
+      const found = await api(`/api/exercises?q=${encodeURIComponent(q)}`);
+      if (exQuery !== q) return;
+      exResults = found;
+    } catch (err) {
+      const box = $("#ex-results");
+      if (box) box.innerHTML = `<p class="muted small">${esc(err.status === 0 ? "Нет сети — добавить упражнение можно, когда появится связь" : err.message)}</p>`;
+      return;
+    }
+    renderExercises(q);
+  }, q ? 250 : 0);
+}
+function renderExercises(q) {
+  const box = $("#ex-results");
+  if (!box) return;
+  const row = (e) => `<button class="ex-row" data-ex-pick="${e.id}"><b>${esc(e.name)}</b>
+    <span class="small muted">${esc(e.muscle)} · ${esc(e.equipment)}${e.own ? " · моё" : ""}</span></button>`;
+  let html;
+  if (q) html = exResults.map(row).join("") || '<p class="muted small">Такого в списке нет</p>';
+  else {
+    const recent = exResults.filter((e) => e.recent);
+    html = (recent.length ? `<h3 class="sub">Недавние</h3>${recent.slice(0, 8).map(row).join("")}` : "")
+      + MUSCLES.map((m) => { const list = exResults.filter((e) => e.muscle === m); return list.length ? `<h3 class="sub">${m}</h3>${list.map(row).join("")}` : ""; }).join("");
+  }
+  const key = q.trim().toLowerCase();
+  if (key && !exResults.some((e) => e.name.toLowerCase() === key)) {
+    html += `<button class="ghost-line block with-ico ex-new-btn" data-ex-new>${ICONS.plus}<span>Создать «${esc(q.trim())}»</span></button>`;
+  }
+  box.innerHTML = html;
+}
+function exCreateForm(name) {
+  return `<div class="card ex-new" data-name="${esc(name)}"><b>${esc(name)}</b>
+    <label>Как считать</label>
+    <div class="seg seg4">${Object.entries(MEASURE_LABEL).map(([k, l], i) => `<button type="button" data-measure="${k}" class="${i ? "" : "on"}">${l}</button>`).join("")}</div>
+    <label>Группа мышц</label>
+    <select id="ex-muscle">${MUSCLES.map((m) => `<option>${m}</option>`).join("")}</select>
+    <button class="primary block" data-ex-create style="margin-top:14px">Создать и добавить</button></div>`;
+}
+async function addExerciseToWorkout(id, btn) {
+  if (btn) btn.disabled = true;
+  if (!(await wkChange(`/api/workouts/${wk.id}/exercises`, "POST", { exercise_id: id }))) { if (btn) btn.disabled = false; return; }
+  if (wkBusyWe() == null) wkUi.active = wk.exercises.at(-1).id;
+  wkSave();
+  closeSheet();
+  renderWorkout();
+  $(`[data-wkx="${wkUi.active}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" });
+}
+
+let menuWe = null;
+function openExerciseMenu(x) {
+  menuWe = x;
+  openSheet(`
+    <div class="row between"><h2>${esc(x.exercise.name)}</h2><button class="ghost" data-close aria-label="Закрыть">${ICONS.close}</button></div>
+    <label>Отдых: ${restLabel(x.rest_s)}</label>
+    <div class="seg seg4">${REST_CHOICES.map((sec) => `<button data-rest-set="${sec}" class="${x.rest_s === sec ? "on" : ""}">${restLabel(sec)}</button>`).join("")}</div>
+    <button class="block with-ico wk-sheet-btn" data-we-history>${ICONS.chart}История</button>
+    <button class="block" data-we-skip>${x.skipped ? "Вернуть упражнение" : "Пропустить"}</button>
+    <button class="block danger with-ico wk-sheet-btn" data-we-del>${ICONS.trash}Убрать из тренировки</button>`);
+}
+
+// One set, from the workout screen or from a finished workout's log.
+let setEdit = null; // { w, x, st }
+function openSetEditor(w, x, st) {
+  setEdit = { w, x, st };
+  openSheet(`
+    <div class="row between"><h2>${esc(x.exercise.name)}</h2><button class="ghost" data-close aria-label="Закрыть">${ICONS.close}</button></div>
+    <p class="muted small">Подход ${x.sets.indexOf(st) + 1}</p>
+    <div class="wk-entry">${entryFields(x.exercise.measure, st)}</div>
+    <button class="primary block" data-set-save>Сохранить</button>
+    <button class="block danger with-ico wk-sheet-btn" data-set-del>${ICONS.trash}Удалить подход</button>`);
+}
+async function saveSetEdit(remove) {
+  const { w, x, st } = setEdit;
+  const vals = remove ? null : readEntry(sheetBody.querySelector(".wk-entry"), x.exercise.measure);
+  if (!remove && !vals) return;
+  if (remove && !confirm("Удалить этот подход?")) return;
+  if (wk && w.id === wk.id && wk.in_progress) { // the live workout: works offline
+    if (remove) wkDeleteSet(st.client_key); else wkPutSet({ ...st, ...vals });
+    closeSheet();
+    return renderWorkout();
+  }
+  try {
+    const path = `/api/workouts/${w.id}/sets/${st.client_key}`;
+    if (remove) await api(path, { method: "DELETE" });
+    else await api(path, { method: "PUT", json: { ...st, ...vals } }); // extra keys are ignored by the server
+    openWorkoutLog(w.id);
+    if (state.view === "day") loadDay();
+  } catch (err) { toast(err.status === 0 ? "Нет сети — поправить можно, когда появится связь" : err.message); }
+}
+
+function openWorkoutFinish() {
+  const sets = wk.exercises.flatMap((x) => x.sets.map((st) => ({ ...st, m: x.exercise.measure })));
+  const done = wk.exercises.filter((x) => x.sets.length).length;
+  const tonnage = sets.reduce((a, st) => a + (st.m === "weight_reps" ? (st.weight_kg || 0) * (st.reps || 0) : 0), 0);
+  const tileHtml = (value, caption) => `<div class="tile"><b>${value}</b><span class="muted small">${caption}</span></div>`;
+  openSheet(`
+    <div class="row between"><h2>Завершить тренировку?</h2><button class="ghost" data-close aria-label="Закрыть">${ICONS.close}</button></div>
+    ${sets.length ? `<div class="tiles">${tileHtml(sinceHtml(wk.started_at), "длительность")}${tileHtml(done, plural(done, "упражнение", "упражнения", "упражнений"))}${tileHtml(sets.length, setsWord(sets.length))}</div>
+      ${tonnage ? `<p>Тоннаж: <b>${fmtInt(tonnage)} кг</b></p>` : ""}
+      <label for="wk-kcal">Калории за тренировку, если знаешь</label>
+      <input id="wk-kcal" inputmode="numeric" placeholder="например, 300 — с часов" autocomplete="off">
+      <p class="muted small" style="margin:4px 0 0">Если носишь часы — оставь пустым, подтянутся сами или пришли скриншот коучу.</p>`
+    : '<p class="muted">Подходов нет — тренировка не сохранится.</p>'}
+    <button class="primary block" data-wk-finish style="margin-top:14px">Завершить</button>
+    <button class="ghost-line block" data-close>Продолжить тренировку</button>`);
+}
+async function finishWorkout(btn) {
+  const kcal = num($("#wk-kcal")?.value);
+  if (kcal != null && !(kcal > 0 && kcal <= 5000)) return toast("Калории: число от 1 до 5000");
+  btn.disabled = true;
+  await flushQueue();
+  if (readQueue().some((e) => e.path.startsWith(`/api/workouts/${wk.id}/`))) {
+    btn.disabled = false;
+    return toast("Нет сети — подходы ещё не отправлены. Заверши, когда появится связь");
+  }
+  try {
+    const res = await api(`/api/workouts/${wk.id}/finish`, { method: "POST", json: kcal ? { kcal } : {} });
+    wkDrop();
+    closeSheet();
+    state.day = res.day || isoDate(new Date());
+    wkAfterExit = res.deleted ? () => toast("Тренировка без подходов не сохранена") : () => openWorkoutSummary(res);
+    wkExit();
+  } catch (err) {
+    btn.disabled = false;
+    toast(err.status === 0 ? "Нет сети — завершить можно, когда появится связь" : err.message);
+  }
+}
+
+// Did a finished exercise reach its target? Only asked when there was one; a miss shows nothing.
+function targetMet(x) {
+  const m = x.exercise.measure, sets = x.sets;
+  if (!sets.length) return false;
+  if (m === "weight_reps" || m === "reps") {
+    const need = x.reps_min ?? x.reps_max, n = x.target_sets || sets.length;
+    if (need == null && !x.target_sets) return false;
+    const work = sets.slice(0, n);
+    return sets.length >= n && work.every((st) => (st.reps || 0) >= (need || 1)
+      && (m !== "weight_reps" || x.target_weight_kg == null || (st.weight_kg || 0) >= x.target_weight_kg - 0.01));
+  }
+  if (m === "time") return x.target_seconds != null && sets.length >= (x.target_sets || 1) && sets.slice(0, x.target_sets || 1).every((st) => (st.seconds || 0) >= x.target_seconds);
+  const km = sets.reduce((a, st) => a + (st.distance_km || 0), 0), sec = sets.reduce((a, st) => a + (st.seconds || 0), 0);
+  if (x.target_distance_km == null && x.target_seconds == null) return false;
+  return (x.target_distance_km == null || km >= x.target_distance_km - 0.01) && (x.target_seconds == null || sec >= x.target_seconds);
+}
+
+const reviewText = (w) => `Разбери мою тренировку «${w.kind}» за ${shortDate(w.day)}`;
+
+// After «Завершить»: what was done, and the way to the coach's review.
+let summaryShown = null;
+function openWorkoutSummary(w) {
+  summaryShown = w;
+  const done = w.exercises.filter((x) => x.sets.length);
+  const sets = done.reduce((a, x) => a + x.sets.length, 0);
+  const tonnage = done.reduce((a, x) => a + (x.exercise.measure === "weight_reps" ? x.sets.reduce((b, st) => b + (st.weight_kg || 0) * (st.reps || 0), 0) : 0), 0);
+  const tileHtml = (value, caption) => `<div class="tile"><b>${value}</b><span class="muted small">${caption}</span></div>`;
+  openSheet(`
+    <div class="row between"><h2>Тренировка записана</h2><button class="ghost" data-close aria-label="Закрыть">${ICONS.close}</button></div>
+    <p class="muted small" style="margin:0 0 10px">${[esc(w.kind), shortDate(w.day), w.time, w.kcal != null && `${fmtInt(w.kcal)} ккал`,
+      w.avg_hr != null && `пульс ${r0(w.avg_hr)}`].filter(Boolean).join(" · ")}</p>
+    <div class="tiles">${tileHtml(r0(w.minutes), "мин")}${tileHtml(done.length, plural(done.length, "упражнение", "упражнения", "упражнений"))}${tileHtml(sets, setsWord(sets))}</div>
+    ${tonnage ? `<p style="margin:0 0 6px">Тоннаж: <b>${fmtInt(tonnage)} кг</b></p>` : ""}
+    ${w.exercises.map((x) => {
+      const target = targetText(x), met = target && targetMet(x);
+      return `<div class="wl-ex"><div class="row between"><b>${esc(x.exercise.name)}</b>${x.skipped ? '<span class="badge">пропущено</span>' : met ? `<span class="wk-met" title="Цель выполнена">${ICONS.check}</span>` : ""}</div>
+        ${x.sets.length ? `<div class="small">${x.sets.map((st) => setText(x.exercise.measure, st)).join(" · ")}</div>` : ""}
+        ${target && !x.skipped ? `<div class="small muted">Цель: ${esc(target)}${met ? " — выполнена" : ""}</div>` : ""}</div>`;
+    }).join("")}
+    <button class="primary block with-ico" data-wk-review style="margin-top:14px">${ICONS.sparkle}Разобрать с коучем</button>
+    <button class="ghost-line block" data-close>Готово</button>`);
+}
+
+let logShown = null;
+async function openWorkoutLog(id) {
+  try { logShown = await api(`/api/workouts/${id}`); } catch (err) { return toast(err.message); }
+  const w = logShown;
+  openSheet(`
+    <div class="row between"><h2>${esc(w.kind)}</h2><button class="ghost" data-close aria-label="Закрыть">${ICONS.close}</button></div>
+    <p class="muted small">${[shortDate(w.day), w.time, `${r0(w.minutes)} мин`, w.distance_km != null && `${gFmt(w.distance_km)} км`,
+      w.kcal != null && `${fmtInt(w.kcal)} ккал`, w.avg_hr != null && `пульс ${r0(w.avg_hr)}`].filter(Boolean).join(" · ")}${w.source === "watch" ? ' <span class="badge">с часов</span>' : ""}</p>
+    ${w.exercises.map((x) => `<div class="wl-ex"><b>${esc(x.exercise.name)}</b>${x.skipped ? ' <span class="badge">пропущено</span>' : ""}
+      ${x.sets.length ? `<div class="wk-sets">${x.sets.map((st, i) => `<button class="wk-set" data-log-set="${x.id}" data-key="${esc(st.client_key)}">
+        <span class="muted">${i + 1}</span> ${setText(x.exercise.measure, st)}</button>`).join("")}</div>` : ""}</div>`).join("")}
+    ${w.sets_count ? `<button class="block with-ico wk-sheet-btn" data-log-review>${ICONS.sparkle}Разобрать с коучем</button>` : ""}
+    <button class="block danger with-ico wk-sheet-btn" data-log-del="${w.id}">${ICONS.trash}Удалить тренировку</button>`);
+}
+
+sheetBody.addEventListener("click", (e) => {
+  const t = e.target;
+  if (t.closest("[data-wk-new]")) return startWorkout({}, t.closest("button"));
+  const pday = t.closest("[data-wk-day]");
+  if (pday && wkProg) { wkProg.day = Number(pday.dataset.wkDay); $("#wk-prog").innerHTML = programCard(); return; }
+  const pgo = t.closest("[data-wk-day-start]");
+  if (pgo) return startWorkout({ program_day_id: Number(pgo.dataset.wkDayStart) }, pgo);
+  if (t.closest("[data-wk-prog-new]")) return openCoachWith("Хочу составить программу тренировок", true);
+  if (t.closest("[data-wk-prog-edit]")) return openCoachWith("Хочу поменять программу: ", false);
+  if (t.closest("[data-wk-prog-stop]")) return stopProgram(t.closest("button"));
+  const rep = t.closest("[data-wk-repeat]");
+  if (rep) return startWorkout({ repeat_of: Number(rep.dataset.wkRepeat) }, rep);
+  const pick = t.closest("[data-ex-pick]");
+  if (pick) return addExerciseToWorkout(Number(pick.dataset.exPick), pick);
+  const nb = t.closest("[data-ex-new]");
+  if (nb) { nb.outerHTML = exCreateForm($("#ex-q").value.trim()); return; }
+  const meas = t.closest("[data-measure]");
+  if (meas) {
+    meas.parentElement.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b === meas));
+    if (meas.dataset.measure === "distance") $("#ex-muscle").value = "кардио";
+    return;
+  }
+  const create = t.closest("[data-ex-create]");
+  if (create) {
+    const form = create.closest(".ex-new"), measure = form.querySelector("[data-measure].on").dataset.measure;
+    create.disabled = true;
+    return api("/api/exercises", { method: "POST", json: { name: form.dataset.name, muscle: $("#ex-muscle").value, measure,
+      equipment: measure === "distance" ? "кардио" : "другое" } })
+      .then((ex) => addExerciseToWorkout(ex.id))
+      .catch((err) => { create.disabled = false; toast(err.status === 0 ? "Нужна сеть" : err.message); });
+  }
+  const rest = t.closest("[data-rest-set]");
+  if (rest && menuWe) {
+    return wkChange(`/api/workouts/${wk.id}/exercises/${menuWe.id}`, "PUT", { rest_s: Number(rest.dataset.restSet) })
+      .then((ok) => { if (ok) { closeSheet(); renderWorkout(); } });
+  }
+  if (t.closest("[data-we-skip]") && menuWe) {
+    return wkChange(`/api/workouts/${wk.id}/exercises/${menuWe.id}`, "PUT", { skipped: !menuWe.skipped })
+      .then((ok) => { if (ok) { if (wkUi.active === menuWe.id && !menuWe.skipped) wkUi.active = null; closeSheet(); renderWorkout(); } });
+  }
+  if (t.closest("[data-we-del]") && menuWe) {
+    const n = menuWe.sets.length;
+    if (n && !confirm(`Убрать упражнение вместе с ${n} ${plural(n, "подходом", "подходами", "подходами")}?`)) return;
+    if (wkBusyWe() === menuWe.id) Object.assign(wkUi, { setStart: null, entry: null });
+    return wkChange(`/api/workouts/${wk.id}/exercises/${menuWe.id}`, "DELETE")
+      .then((ok) => { if (ok) { closeSheet(); renderWorkout(); } });
+  }
+  if (t.closest("[data-we-history]") && menuWe) return openExerciseHistory(menuWe.exercise.id, menuWe.exercise.name, menuWe.exercise.measure);
+  if (t.closest("[data-wk-review]") && summaryShown) return openCoachWith(reviewText(summaryShown), true);
+  if (t.closest("[data-log-review]") && logShown) return openCoachWith(reviewText(logShown), true);
+  if (t.closest("[data-meas-save]")) return saveMeasures(t.closest("button"));
+  if (t.closest("[data-meas-new]")) return openMeasureForm();
+  if (t.closest("[data-set-save]")) return saveSetEdit(false);
+  if (t.closest("[data-set-del]")) return saveSetEdit(true);
+  if (t.closest("[data-wk-finish]")) return finishWorkout(t.closest("button"));
+  const ls = t.closest("[data-log-set]");
+  if (ls && logShown) {
+    const x = logShown.exercises.find((o) => o.id === Number(ls.dataset.logSet));
+    const st = x?.sets.find((o) => o.client_key === ls.dataset.key);
+    return st && openSetEditor(logShown, x, st);
+  }
+  const ld = t.closest("[data-log-del]");
+  if (ld) return deleteWorkout(Number(ld.dataset.logDel)).then((done) => { if (done) closeSheet(); });
+});
+sheetBody.addEventListener("input", (e) => {
+  if (e.target.id === "ex-q") searchExercises(e.target.value.trim());
+});
+
 // ---------- start ----------
 
 async function start() {
@@ -2951,6 +3969,7 @@ async function start() {
       if (recap) openRecap();
     }
     else if (profileHash()) await loadProfileView(profileHash());
+    else if (location.hash === "#workout") await openWorkoutScreen();
     else if (!state.me.onboarded) renderOnboarding(1);
     else await loadDay();
   } catch (err) {

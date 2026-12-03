@@ -42,7 +42,8 @@ def test_workout_accept_writes_once_with_unknowns_as_none(client, db, coach_says
 
     day = client.get("/api/day").json()
     assert day["workouts"] == [{"id": w.id, "time": "07:10", "kind": "Бег", "minutes": 30, "kcal": None,
-                                "distance_km": 5, "avg_hr": None}]
+                                "distance_km": 5, "avg_hr": None, "in_progress": False, "source": "coach",
+                                "started_at": None, "exercises_count": 0, "sets_count": 0}]
 
     coach_says(fake_response("Ок"))
     fake = coach._client()
