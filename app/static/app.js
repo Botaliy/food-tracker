@@ -2855,7 +2855,7 @@ async function attachCoachImage(file) {
 }
 
 // pending: the message on its way, { text, image }.
-function renderCoach(pending = null) {
+function renderCoach(pending = coachSending?.pending || null) {
   stopVoice(true);
   const c = state.coach;
   const left = Math.max(0, c.per_day - c.used_today);
@@ -2876,7 +2876,7 @@ function renderCoach(pending = null) {
       ${c.messages.length ? bubbles : `<div class="empty"><div class="empty-ico">${ICONS.chat}</div><b>Спроси что угодно о питании</b>
         <p>Коуч видит твой дневник: норму, что съедено сегодня, неделю, вес, тренировки и серии. Можно приложить фото меню в кафе — подскажет, что взять, или скриншот тренировки из приложения часов — предложит её записать.</p></div>
         <div class="starters">${COACH_STARTERS.map((q, j) => `<button class="chip" data-starter="${j}">${esc(q)}</button>`).join("")}</div>`}
-      ${pending ? `${userBubble(pending.text, pending.image)}<div class="bubble assistant typing"><i></i><i></i><i></i></div>` : ""}
+      ${pending ? `${userBubble(pending.text, pending.image)}${liveBubble(pending.reply)}` : ""}
     </div>
     <form class="composer" id="coach-form">
       <div id="coach-attach">${open ? attachChip() : ""}</div>
@@ -2905,7 +2905,61 @@ function renderCoach(pending = null) {
 }
 
 // The message on its way: «стоп» aborts the wait and tells the server to keep nothing of it.
-let coachSending = null; // { rid, ctl }
+let coachSending = null; // { rid, ctl, pending: { text, image, reply } }
+
+// The answer as it is being written; dots until its first words.
+const liveBubble = (text) => text
+  ? `<div class="bubble assistant" id="coach-live">${coachHtml(text)}</div>`
+  : '<div class="bubble assistant typing" id="coach-live"><i></i><i></i><i></i></div>';
+
+function showCoachPiece(text) {
+  const live = state.view === "coach" && $("#coach-live");
+  if (!live) return;
+  const atBottom = window.innerHeight + window.scrollY >= document.body.scrollHeight - 80;
+  live.outerHTML = liveBubble(text);
+  if (atBottom) window.scrollTo(0, document.body.scrollHeight);
+}
+
+// POST /api/coach/stream: one JSON object per line, {"text"} pieces and {"reset"} until {"done"} or {"error"}.
+async function coachStream(json, signal, onText) {
+  let res;
+  try {
+    res = await fetch("/api/coach/stream", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(json), credentials: "same-origin", signal });
+  } catch {
+    if (signal.aborted) throw new ApiError(-1, "Остановлено");
+    setNetDown(true); throw new ApiError(0, "Нет связи с сервером");
+  }
+  setNetDown(false);
+  if (!res.ok) {
+    let msg = (await res.json().catch(() => null))?.detail;
+    if (Array.isArray(msg)) msg = "Проверь введённые значения";
+    throw new ApiError(res.status, msg || `Ошибка ${res.status}`);
+  }
+  const reader = res.body.getReader(), dec = new TextDecoder();
+  let buf = "", text = "";
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      for (let nl; (nl = buf.indexOf("\n")) >= 0;) {
+        const line = buf.slice(0, nl);
+        buf = buf.slice(nl + 1);
+        if (!line) continue;
+        const ev = JSON.parse(line);
+        if (ev.done) return ev.done;
+        if (ev.error) throw new ApiError(ev.status || 502, ev.error);
+        text = ev.reset ? "" : text + ev.text;
+        onText(text);
+      }
+    }
+  } catch (err) {
+    if (err instanceof ApiError) throw err;
+    if (signal.aborted) throw new ApiError(-1, "Остановлено");
+  }
+  throw new ApiError(0, "Связь прервалась — ответ не дошёл, отправь ещё раз");
+}
 
 function stopCoach() {
   const s = coachSending;
@@ -2921,11 +2975,12 @@ async function sendCoach(text) {
   const image = coachImage;
   if ((!text && !image) || coachSending) return;
   coachImage = null; // the composer is cleared while the message is on its way; restored if it fails
-  const mine = coachSending = { rid: crypto.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`, ctl: new AbortController() };
-  renderCoach({ text, image: !!image });
+  const mine = coachSending = { rid: crypto.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+    ctl: new AbortController(), pending: { text, image: !!image, reply: "" } };
+  renderCoach();
   try {
-    const r = await api("/api/coach", { method: "POST", signal: mine.ctl.signal,
-      json: image ? { text, image: image.data, rid: mine.rid } : { text, rid: mine.rid } }).finally(() => { coachSending = null; });
+    const r = await coachStream(image ? { text, image: image.data, rid: mine.rid } : { text, rid: mine.rid }, mine.ctl.signal,
+      (reply) => { mine.pending.reply = reply; showCoachPiece(reply); }).finally(() => { coachSending = null; });
     if (image) URL.revokeObjectURL(image.url);
     state.coach.messages.push(...r.messages);
     state.coach.used_today = r.used_today;

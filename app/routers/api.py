@@ -15,7 +15,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, Request, Response, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
@@ -24,7 +24,7 @@ from sqlalchemy.orm import Session, selectinload
 from app import (auth, badges, barcodes, coach, corrections, diary, energy, foods, idempotency, insights, photos, push, recap, recipes,
                  review as review_mod, training as tr, usage)
 from app.config import get_settings
-from app.database import get_db
+from app.database import SessionLocal, get_db
 from app.drafts import build_draft, build_recipe_draft, draft_item
 from app.images import TEXT_IMAGE_EDGE, release_memory, shrink
 from app.models import (Activity, ChatMessage, Food, Invite, Meal, MealItem, Measurement, Profile, PushSubscription, RecipeItem, Review, User,
@@ -1709,8 +1709,8 @@ def _coach_image(raw: str) -> bytes:
     return jpeg
 
 
-@router.post("/coach")
-def coach_say(body: CoachIn, user: User = Depends(auth.current_user), db: Session = Depends(get_db)):
+def _coach_prepare(body: CoachIn, user: User, db: Session) -> tuple[str, bytes | None, dict]:
+    """The checks before the model is asked; the text, the image and the data the coach also gets."""
     text = body.text.strip()
     if not text and not body.image:
         raise HTTPException(status_code=400, detail="Пустое сообщение")
@@ -1720,20 +1720,16 @@ def coach_say(body: CoachIn, user: User = Depends(auth.current_user), db: Sessio
         raise HTTPException(status_code=429, detail="На сегодня сообщения коучу закончились — продолжим завтра")
     if problem := usage.limit_problem(db, user):
         raise HTTPException(status_code=429, detail=problem)
-    model = get_settings().coach_model
     today = _today(user)
     expenditure = _energy(db, user, today, _daily_rows(db, user, today - timedelta(days=6), today))
     if _coach_stopped(user.id, body.rid):  # stopped before the model was asked: nothing is spent
         raise _coach_stop_error()
-    try:
-        reply = coach.ask(db, user, text, extra={"expenditure": expenditure}, image=image)
-    except coach.CoachErrorWithResponse as exc:
-        usage.record_call(db, user, exc.response, model=model, error=str(exc))
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
-    except coach.CoachError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
-    usage.record_call(db, user, reply.response, model=model)
-    if _coach_stopped(user.id, body.rid):  # stopped while the model was answering: paid for, but not kept
+    return text, image, {"expenditure": expenditure}
+
+
+def _coach_save(db: Session, user: User, text: str, image: bytes | None, reply: coach.CoachReply, rid: str | None) -> dict:
+    """Write down the message and the answer, unless the user stopped it meanwhile (409)."""
+    if _coach_stopped(user.id, rid):  # stopped while the model was answering: paid for, but not kept
         raise _coach_stop_error()
     actions = _proposals(db, user, reply.calls)
     answer_text = reply.text or (coach.NO_TEXT_REPLY if actions else NO_ACTION_REPLY)
@@ -1742,18 +1738,100 @@ def coach_say(body: CoachIn, user: User = Depends(auth.current_user), db: Sessio
                          actions=json.dumps(actions, ensure_ascii=False) if actions else None)
     db.add_all([mine, answer])
     db.commit()
-    if body.rid is not None:
+    if rid is not None:
         with _coach_lock:
             now = monotonic()
             _coach_prune(now)
-            stopped = _coach_stops.pop((user.id, body.rid), None) is not None  # the stop came during the save
+            stopped = _coach_stops.pop((user.id, rid), None) is not None  # the stop came during the save
             if not stopped:
-                _coach_done[(user.id, body.rid)] = (now, mine.id, answer.id)
+                _coach_done[(user.id, rid)] = (now, mine.id, answer.id)
         if stopped:
             _coach_forget(db, user, mine.id, answer.id)
             raise _coach_stop_error()
     return {"messages": [_msg_dict(m) for m in (mine, answer)],
             **_chat_state(db, user), "spent_today": round(usage.spent_today(db, user), 4)}
+
+
+@router.post("/coach")
+def coach_say(body: CoachIn, user: User = Depends(auth.current_user), db: Session = Depends(get_db)):
+    """The whole answer at once. Kept for pages opened before /coach/stream existed."""
+    text, image, extra = _coach_prepare(body, user, db)
+    model = get_settings().coach_model
+    try:
+        reply = coach.ask(db, user, text, extra=extra, image=image)
+    except coach.CoachErrorWithResponse as exc:
+        usage.record_call(db, user, exc.response, model=model, error=str(exc))
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except coach.CoachError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    usage.record_call(db, user, reply.response, model=model)
+    return _coach_save(db, user, text, image, reply, body.rid)
+
+
+def _ndjson(obj: dict) -> bytes:
+    return (json.dumps(obj, ensure_ascii=False) + "\n").encode()
+
+
+@router.post("/coach/stream")
+def coach_stream(body: CoachIn, user: User = Depends(auth.current_user), db: Session = Depends(get_db)):
+    """The answer as it is written: one JSON object per line. {"text": piece} adds to the bubble,
+    {"reset": true} empties it (a fallback model starts over), and the last line is either
+    {"done": <what POST /coach returns>} or {"error": message, "status": 409|502}.
+    Errors found before the model is asked are ordinary HTTP errors."""
+    text, image, extra = _coach_prepare(body, user, db)
+    model = get_settings().coach_model
+    user_id, rid = user.id, body.rid
+
+    def stop_asked() -> bool:  # a peek: the mark is used up by _coach_save or below
+        if rid is None:
+            return False
+        with _coach_lock:
+            return (user_id, rid) in _coach_stops
+
+    def events():
+        # A session of its own: the generator runs after the endpoint has returned.
+        with SessionLocal() as sdb:
+            me = sdb.get(User, user_id)
+            reply, meter = None, {}
+            try:
+                for piece in coach.ask_stream(sdb, me, text, extra=extra, image=image, stopped=stop_asked, meter=meter):
+                    if piece is coach.RESET:
+                        yield _ndjson({"reset": True})
+                    elif isinstance(piece, str):
+                        yield _ndjson({"text": piece})
+                    else:
+                        reply = piece
+            except GeneratorExit:  # the page went away mid-answer: the stream to the model closes with it
+                if "snapshot" in meter:
+                    usage.record_call(sdb, me, meter["snapshot"](), model=model, error="Остановлено")
+                raise
+            except coach.CoachStopped as exc:
+                usage.record_call(sdb, me, exc.response, model=model, error="Остановлено")
+                _coach_stopped(user_id, rid)
+                yield _ndjson({"error": "Остановлено", "status": 409})
+                return
+            except coach.CoachErrorWithResponse as exc:
+                usage.record_call(sdb, me, exc.response, model=model, error=str(exc))
+                yield _ndjson({"error": str(exc), "status": 502})
+                return
+            except coach.CoachError as exc:
+                yield _ndjson({"error": str(exc), "status": 502})
+                return
+            except Exception:
+                logger.exception("Coach stream failed")
+                yield _ndjson({"error": "Коуч не ответил: ошибка сервиса", "status": 502})
+                return
+            usage.record_call(sdb, me, reply.response, model=model)
+            try:
+                done = _coach_save(sdb, me, text, image, reply, rid)
+            except HTTPException as exc:
+                yield _ndjson({"error": exc.detail, "status": exc.status_code})
+                return
+            yield _ndjson({"done": done})
+
+    # X-Accel-Buffering: nginx in front would otherwise hold the pieces back until the end.
+    return StreamingResponse(events(), media_type="application/x-ndjson",
+                             headers={"X-Accel-Buffering": "no", "Cache-Control": "no-store"})
 
 
 def _coach_forget(db: Session, user: User, *ids: int) -> None:

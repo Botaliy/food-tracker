@@ -359,10 +359,9 @@ def context(db: Session, user: User, now: datetime | None = None) -> list[ChatMe
     return rows
 
 
-def ask(db: Session, user: User, text: str, client: "anthropic.Anthropic | None" = None,
-        extra: dict | None = None, image: bytes | None = None) -> CoachReply:
-    """`extra` joins the snapshot: data the API layer computes (expenditure). `image`: a JPEG
-    for this message only; later turns see just a note that there was one."""
+def _request(db: Session, user: User, text: str, extra: dict | None, image: bytes | None) -> dict:
+    """The arguments of one call to the model. `extra` joins the snapshot: data the API layer computes
+    (expenditure). `image`: a JPEG for this message only; later turns see just a note that there was one."""
     settings = get_settings()
     past = context(db, user)
     messages = [{"role": m.role, "content": model_content(m)} for m in past]
@@ -392,28 +391,86 @@ def ask(db: Session, user: User, text: str, client: "anthropic.Anthropic | None"
     if not settings.coach_model.startswith("claude-haiku"):
         kwargs["betas"] = ["server-side-fallback-2026-07-01"]
         kwargs["fallbacks"] = "default"
+    return kwargs
 
-    import anthropic  # here, not at the top: the SDK takes seconds to import, and the server should listen first (app.main)
-    client = client or _client()
-    try:
-        response = client.beta.messages.create(**kwargs)
-    except anthropic.RateLimitError as exc:
-        raise CoachError("Коуч перегружен, попробуй через минуту") from exc
-    except anthropic.APIStatusError as exc:
+
+def _api_error(exc: Exception) -> CoachError:
+    import anthropic
+    if isinstance(exc, anthropic.RateLimitError):
+        return CoachError("Коуч перегружен, попробуй через минуту")
+    if isinstance(exc, anthropic.APIStatusError):
         logger.error("Claude API error %s: %s", exc.status_code, exc.message)
-        raise CoachError("Коуч не ответил: ошибка сервиса") from exc
-    except anthropic.APIConnectionError as exc:
-        raise CoachError("Нет связи с сервисом") from exc
+        return CoachError("Коуч не ответил: ошибка сервиса")
+    return CoachError("Нет связи с сервисом")
 
+
+def _after_fallback(content: list) -> list:
+    """The blocks of the model that answered: when a model declines and the next one takes over,
+    what the first had written before the `fallback` block is not part of the answer."""
+    cut = max((i + 1 for i, b in enumerate(content) if b.type == "fallback"), default=0)
+    return content[cut:]
+
+
+def _reply(response) -> CoachReply:
     if response.stop_reason == "refusal":
         raise CoachErrorWithResponse("На это коуч ответить не может — попробуй спросить иначе", response)
-    reply = "".join(b.text for b in response.content if b.type == "text").strip()
+    content = _after_fallback(list(response.content))
+    reply = "".join(b.text for b in content if b.type == "text").strip()
     # A cut-off reply may hold a half-written call: only a finished turn proposes anything.
     calls = [] if response.stop_reason == "max_tokens" else [
         ToolCall(b.name, b.input if isinstance(b.input, dict) else {})
-        for b in response.content if b.type == "tool_use"][:MAX_ACTIONS]
+        for b in content if b.type == "tool_use"][:MAX_ACTIONS]
     if not reply and not calls:
         raise CoachErrorWithResponse("Коуч ничего не ответил, попробуй ещё раз", response)
     if reply and response.stop_reason == "max_tokens":
         reply += "…"
     return CoachReply(text=reply, response=response, calls=calls)
+
+
+def ask(db: Session, user: User, text: str, client: "anthropic.Anthropic | None" = None,
+        extra: dict | None = None, image: bytes | None = None) -> CoachReply:
+    kwargs = _request(db, user, text, extra, image)
+    import anthropic  # here, not at the top: the SDK takes seconds to import, and the server should listen first (app.main)
+    client = client or _client()
+    try:
+        response = client.beta.messages.create(**kwargs)
+    except (anthropic.APIStatusError, anthropic.APIConnectionError) as exc:
+        raise _api_error(exc) from exc
+    return _reply(response)
+
+
+RESET = object()  # yielded by ask_stream: the text so far is void, a fallback model starts over
+
+
+class CoachStopped(Exception):
+    """The user stopped the reply while it was being written; `response` is what had been paid for."""
+
+    def __init__(self, response):
+        super().__init__("stopped")
+        self.response = response
+
+
+def ask_stream(db: Session, user: User, text: str, client: "anthropic.Anthropic | None" = None,
+               extra: dict | None = None, image: bytes | None = None, stopped=lambda: False, meter: dict | None = None):
+    """As `ask`, but yields the reply's text piece by piece as the model writes it (and RESET when a
+    fallback model takes over), then the CoachReply. `stopped()` is asked between pieces: once true
+    the stream is closed, so the model stops writing and billing, and CoachStopped is raised.
+    `meter["snapshot"]` returns what has been paid for so far, for a caller that closes this generator."""
+    kwargs = _request(db, user, text, extra, image)
+    import anthropic
+    client = client or _client()
+    try:
+        with client.beta.messages.stream(**kwargs) as stream:
+            if meter is not None:
+                meter["snapshot"] = lambda: stream.current_message_snapshot
+            for event in stream:
+                if stopped():
+                    raise CoachStopped(stream.current_message_snapshot)
+                if event.type == "text":
+                    yield event.text
+                elif event.type == "content_block_start" and event.content_block.type == "fallback":
+                    yield RESET
+            response = stream.get_final_message()
+    except (anthropic.APIStatusError, anthropic.APIConnectionError) as exc:
+        raise _api_error(exc) from exc
+    yield _reply(response)
