@@ -234,7 +234,7 @@ async function shrinkPhoto(file, maxEdge = 1280) {
 
 // ---------- state ----------
 
-const state = { me: null, view: "day", day: isoDate(new Date()), dayData: null, statsDays: 7, stats: null, selected: null, review: null, reviewBusy: false, reviewError: "" };
+const state = { me: null, view: "day", day: isoDate(new Date()), dayData: null, statsDays: 7, stats: null, selected: null, review: null, reviewBusy: false, reviewError: "", gymTab: "today" };
 
 // ---------- auth ----------
 
@@ -245,6 +245,7 @@ function inviteFromUrl() {
 
 function renderAuth(error = "") {
   const invite = inviteFromUrl();
+  setGym(false);
   $("#tabbar").hidden = true;
   app.innerHTML = `
     <div class="brand"><div class="brand-ico">${ICONS.leaf}</div><h1>${invite ? "Регистрация" : "Вход"}</h1><p class="muted small">Калории и БЖУ по фото еды</p></div>
@@ -338,6 +339,8 @@ const ICONS = Object.fromEntries(Object.entries({
   search: '<circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/>',
   bulb: '<path d="M9.5 17.5h5M10.5 20.5h3M12 3.5a6 6 0 0 0-3.5 10.9c.5.4.5.9.5 1.6v1h5v-1c0-.7 0-1.2.5-1.6A6 6 0 0 0 12 3.5z"/>',
   target: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><path d="M12 12h.01"/>',
+  calendar: '<rect x="4" y="5.5" width="16" height="14.5" rx="2.5"/><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4"/>',
+  list: '<path d="M9.5 7h10M9.5 12h10M9.5 17h10M5 7h.01M5 12h.01M5 17h.01"/>',
   dumbbell: '<path d="M6.5 7.5v9M17.5 7.5v9M3.5 10v4M20.5 10v4M6.5 12h11"/>',
   snow: '<path d="M12 3v18M4.2 7.5l15.6 9M4.2 16.5l15.6-9M9.5 4.5L12 6l2.5-1.5M9.5 19.5L12 18l2.5 1.5"/>',
   flag: '<path d="M5.5 21V4M5.5 4.5h12l-2.5 3.5 2.5 3.5h-12"/>',
@@ -426,10 +429,23 @@ function showSkeleton(view) {
   app.innerHTML = skeleton(view);
 }
 
+// «Тренировки» and the workout screen are a mode of their own: always dark, lime (gym.css), own tab bar (gym.js).
+let themeColors = null; // the <meta name="theme-color"> values outside the mode
+function setGym(on) {
+  const root = document.documentElement;
+  if (root.classList.contains("gym") === on) return;
+  const metas = document.querySelectorAll('meta[name="theme-color"]');
+  themeColors ??= [...metas].map((m) => m.content);
+  metas.forEach((m, i) => (m.content = on ? "#0b0c0a" : themeColors[i]));
+  root.classList.toggle("gym", on);
+}
+
 const tabbar = $("#tabbar");
 function showTabs(active) {
   stopVoice(true);
   releaseWake(); // every screen but the workout one has the tab bar
+  setGym(active === "training");
+  if (active === "training") { tabbar.innerHTML = gymTabbar(); tabbar.hidden = false; return; }
   const tab = (id, icon, label) => `<button data-tab="${id}" class="${active === id ? "on" : ""}">${icon}<span>${label}</span></button>`;
   tabbar.innerHTML = `
     ${tab("day", ICONS.diary, "Дневник")}
@@ -1347,6 +1363,7 @@ async function saveMeasures(btn) {
     closeSheet();
     toast("Замеры записаны");
     if (state.view === "reports" && state.stats) renderStats();
+    else if (state.view === "training" && state.trainingTab) renderTraining();
   } catch (err) {
     btn.disabled = false;
     toast(err.status === 0 ? "Нужна сеть" : err.message);
@@ -2897,6 +2914,7 @@ async function renderOnboarding(step = 1) {
   state.onboardingStep = step;
   if (step === 2 && (isStandalone() || !isIOS)) step = state.onboardingStep = 3; // already installed, or not an iPhone
   if (step > 3) return finishOnboarding();
+  setGym(false);
   tabbar.hidden = true;
   const dots = [1, 2, 3].map((n) => `<i class="${n === step ? "on" : n < step ? "done" : ""}"></i>`).join("");
   const head = (title, text) => `<div class="onb-head"><div class="onb-dots">${dots}</div><h1>${title}</h1><p class="muted">${text}</p></div>`;
@@ -3321,6 +3339,7 @@ document.addEventListener("visibilitychange", () => {
 async function openWorkoutScreen(fresh = null) {
   if (location.hash !== "#workout") { history.pushState({ workout: true }, "", "#workout"); wkPushed = true; }
   stopVoice(true);
+  setGym(true);
   tabbar.hidden = true;
   state.view = "workout";
   if (fresh) wkAdopt(fresh);
@@ -3726,118 +3745,8 @@ async function startWorkout(json, btn) {
   }
 }
 
-// The program made with the coach: its days, the one picked to start (the next one by default).
-let wkProg = null; // { program, day }
-
-// A program exercise read like a workout one, with today's suggested weight as the target.
-const progTarget = (pe) => targetText({ exercise: pe.exercise, target_sets: pe.sets, reps_min: pe.reps_min, reps_max: pe.reps_max,
-  target_weight_kg: pe.suggested?.weight_kg ?? pe.weight_kg, target_seconds: pe.seconds, target_distance_km: pe.distance_km });
+// «↑ +2,5 кг» on the workout screen and in the program card (gym.js).
 const upMark = (step, tail = "") => `<span class="wk-up">↑ +${dec(step)} кг${tail}</span>`;
-
-function programCard() {
-  const p = wkProg.program, day = p.days.find((d) => d.id === wkProg.day) || p.days[0];
-  return `<div class="card wk-prog">
-    <div class="row between"><b>${esc(p.name)}</b><span class="muted small">${p.days.length} ${plural(p.days.length, "день", "дня", "дней")}</span></div>
-    ${p.days.length > 1 ? `<div class="wk-days">${p.days.map((d) => `<button class="chip-btn ${d.id === day.id ? "on" : ""}" data-wk-day="${d.id}">
-      <span>${esc(d.name)}</span>${d.last_done ? `<small>был ${shortDate(d.last_done)}</small>` : ""}</button>`).join("")}</div>` : ""}
-    <ul class="act-items wk-prog-list">${day.exercises.map((pe) => `<li><span>${esc(pe.exercise.name)}</span>
-      <span class="muted">${esc(progTarget(pe))}${pe.suggested?.reason === "up" ? ` ${upMark(pe.suggested.step)}` : ""}</span></li>`).join("")}</ul>
-    <button class="primary block" data-wk-day-start="${day.id}">Начать: ${esc(day.name)}</button>
-    <div class="row wk-prog-links"><button class="link" data-wk-prog-edit>Изменить с коучем</button>
-      <button class="link muted" data-wk-prog-stop>Остановить программу</button></div>
-  </div>`;
-}
-
-// ---- the «Тренировки» tab: a workout going on, the program, starting one, the last ones, progress ----
-
-async function loadTraining() {
-  showTabs("training");
-  showSkeleton("training");
-  state.view = "training";
-  if (location.hash !== "#training") history.replaceState(null, "", "#training");
-  // Each block lives through its own request failing.
-  const [cur, prog, last, sum] = await Promise.allSettled([api("/api/workouts/current"), api("/api/program"),
-    api("/api/workouts/last?limit=10"), api("/api/training/summary")]);
-  if ([cur, prog, last, sum].some((r) => r.status === "rejected" && r.reason.status === 401)) return renderAuth();
-  if (state.view !== "training") return;
-  if (cur.status === "fulfilled") {
-    if (cur.value) wkAdopt(cur.value);
-    else if (wkLoad()?.in_progress) wkDrop(); // finished or deleted elsewhere
-  }
-  wkProg = prog.status === "fulfilled" && prog.value ? { program: prog.value, day: prog.value.next_day_id } : null;
-  state.training = sum.status === "fulfilled" ? sum.value : null;
-  state.trainingTab = { cur, prog, last, sum };
-  renderTraining();
-}
-
-function renderTraining() {
-  const { cur, prog, last, sum } = state.trainingTab;
-  const failed = (r) => `<p class="muted small wk-fail">${esc(r.reason.status === 0 ? "Нет сети — этот блок появится, когда будет связь" : r.reason.message)}</p>`;
-  const list = last.status === "fulfilled" ? last.value : [];
-  const total = state.training?.weeks?.reduce((a, w) => a + w.workouts, 0) || 0;
-  // Nothing yet: how it works instead of empty blocks. Only when every answer says so.
-  const fresh = prog.status === "fulfilled" && !prog.value && last.status === "fulfilled" && !list.length && sum.status === "fulfilled" && !total;
-  const w = cur.status === "fulfilled" ? cur.value : currentWorkoutInfo();
-  showTabs("training");
-  app.innerHTML = `
-    <div id="net-slot">${netBannerHtml()}</div>
-    ${tabTop("Тренировки", "программа, подходы и прогресс")}
-    ${w ? workoutBanner(w) : ""}
-    ${fresh ? `<div class="card wk-steps"><b>Как это устроено</b><ol>
-      <li>Составь программу с коучем или начни пустую тренировку</li>
-      <li>Отмечай подходы: секундомер и отдых считаются сами</li>
-      <li>После — разбор с коучем и прогресс здесь</li></ol></div>` : ""}
-    <div id="wk-prog">${wkProg ? programCard() : prog.status === "fulfilled" ? `<div class="card wk-prog-new">
-      <div class="row tight"><span class="wk-banner-ico">${ICONS.sparkle}</span><b class="grow">Программа тренировок</b></div>
-      <p class="muted small">Коуч спросит цель, дни и оборудование и соберёт план — под зал, дом или кардио.</p>
-      <button class="primary block" data-wk-prog-new>Составить с коучем</button></div>` : failed(prog)}</div>
-    <div class="wk-quick">
-      <button class="with-ico" data-wk-new>${ICONS.plus}<span>Пустая тренировка</span></button>
-      <button class="with-ico" data-wk-coach-today>${ICONS.chat}<span>Тренировка на сегодня от коуча</span></button>
-    </div>
-    ${last.status === "rejected" ? `<h3 class="sub">Последние тренировки</h3>${failed(last)}`
-      : list.length ? `<h3 class="sub">Последние тренировки</h3>${list.map((x) => `<div class="recent">
-      <button class="recent-main" data-workout-open="${x.id}"><span class="grow"><b>${esc(x.kind)}</b>
-        <span class="small muted">${shortDate(x.day)} · ${r0(x.minutes)} мин · ${x.sets_count} ${setsWord(x.sets_count)}</span>
-        <span class="small muted wk-ex-line">${esc(x.exercises.join(", "))}</span></span></button>
-      <button class="wk-repeat" data-wk-repeat="${x.id}">Повторить</button></div>`).join("")}` : ""}
-    ${sum.status === "rejected" ? `<h3 class="sub">Прогресс</h3>${failed(sum)}` : `<div class="wk-progress">${trainingCard(state.training)}</div>`}`;
-  showPickedDay();
-}
-// The picked day's chip in view: the next day may sit past the edge of the row.
-function showPickedDay() {
-  const row = $(".wk-days"), on = row?.querySelector(".on");
-  if (!on) return;
-  const over = on.getBoundingClientRect().right - row.getBoundingClientRect().right;
-  if (over > 0) row.scrollLeft += over + 4;
-}
-
-// The program's day chips, its buttons, the quick starts: on the «Тренировки» tab.
-app.addEventListener("click", (e) => {
-  if (state.view !== "training") return;
-  const t = e.target;
-  if (t.closest("[data-wk-new]")) return startWorkout({}, t.closest("button"));
-  if (t.closest("[data-wk-coach-today]")) return openCoachWith("Дай тренировку на сегодня", true);
-  const pday = t.closest("[data-wk-day]");
-  if (pday && wkProg) {
-    const left = $(".wk-days")?.scrollLeft || 0; // the row stays where it was scrolled
-    wkProg.day = Number(pday.dataset.wkDay);
-    $("#wk-prog").innerHTML = programCard();
-    $(".wk-days").scrollLeft = left;
-    return;
-  }
-  const pgo = t.closest("[data-wk-day-start]");
-  if (pgo) return startWorkout({ program_day_id: Number(pgo.dataset.wkDayStart) }, pgo);
-  if (t.closest("[data-wk-prog-new]")) return openCoachWith("Хочу составить программу тренировок", true);
-  if (t.closest("[data-wk-prog-edit]")) return openCoachWith("Хочу поменять программу: ", false);
-  if (t.closest("[data-wk-prog-stop]")) return stopProgram(t.closest("button"));
-  const rep = t.closest("[data-wk-repeat]");
-  if (rep) return startWorkout({ repeat_of: Number(rep.dataset.wkRepeat) }, rep);
-});
-// Back from the profile or another tab's entry onto #training.
-window.addEventListener("popstate", () => {
-  if (location.hash === "#training" && state.me && ["day", "reports", "coach"].includes(state.view)) loadTraining();
-});
 
 // To the coach from a sheet or the «Тренировки» tab: a question sent at once (a new program, a workout review), or text left to finish typing.
 async function openCoachWith(text, send) {
@@ -3851,19 +3760,6 @@ async function openCoachWith(text, send) {
   ta.oninput?.();
   ta.focus();
   ta.setSelectionRange(text.length, text.length);
-}
-
-async function stopProgram(btn) {
-  if (!confirm("Остановить программу? Тренировки по ней останутся в дневнике.")) return;
-  btn.disabled = true;
-  try {
-    await api("/api/program", { method: "DELETE" });
-    toast("Программа остановлена");
-    loadTraining();
-  } catch (err) {
-    btn.disabled = false;
-    toast(err.status === 0 ? "Нужна сеть" : err.message);
-  }
 }
 
 let exResults = [], exTimer = null, exQuery = "";
