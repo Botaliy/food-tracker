@@ -227,3 +227,5 @@ button.gym-exlink {
 /* the workout screen: how to do the exercise going on, one tap away */
 button.wkx-how { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; margin: 2px 0 -4px; padding: 0; font-size: 14px; }
 .wkx-how .ic { width: 16px; height: 16px; }
+.wkx-asks { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 6px; }
+.wkx-asks .chip { min-height: 36px; padding: 5px 9px; background: none; border: 1px solid var(--line); color: var(--muted); font-size: 13px; white-space: nowrap; }

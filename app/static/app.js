@@ -16,12 +16,16 @@ class ApiError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
 
-async function api(path, { method = "GET", json, form, headers = {} } = {}) {
-  const opts = { method, headers: { ...headers }, credentials: "same-origin" };
+// signal: an AbortSignal of the caller's; an aborted request is the user's «стоп», not a lost network.
+async function api(path, { method = "GET", json, form, headers = {}, signal } = {}) {
+  const opts = { method, headers: { ...headers }, credentials: "same-origin", signal };
   if (json !== undefined) { opts.headers["Content-Type"] = "application/json"; opts.body = JSON.stringify(json); }
   if (form) opts.body = form;
   let res;
-  try { res = await fetch(path, opts); } catch { setNetDown(true); throw new ApiError(0, "Нет связи с сервером"); }
+  try { res = await fetch(path, opts); } catch {
+    if (signal?.aborted) throw new ApiError(-1, "Остановлено");
+    setNetDown(true); throw new ApiError(0, "Нет связи с сервером");
+  }
   setNetDown(false);
   const data = res.headers.get("content-type")?.includes("json") ? await res.json() : null;
   if (!res.ok) {
@@ -321,6 +325,7 @@ const ICONS = Object.fromEntries(Object.entries({
   minus: '<path d="M5 12h14"/>',
   close: '<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>',
   up: '<path d="M12 19V5.5M6.5 11L12 5.5l5.5 5.5"/>',
+  stop: '<rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor" stroke="none"/>',
   undo: '<path d="M9 6.5L5 10.5l4 4"/><path d="M5 10.5h9.5a4.5 4.5 0 0 1 0 9H12"/>',
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
   clock: '<circle cx="12" cy="12" r="8"/><path d="M12 7.5V12l3 2"/>',
@@ -990,6 +995,8 @@ app.addEventListener("click", (e) => {
   } else if (act === "open-day") {
     state.day = state.selected;
     loadDay();
+  } else if (act === "coach-stop") {
+    stopCoach();
   } else if (act === "coach-fresh") {
     api("/api/coach/fresh", { method: "POST" }).then((r) => {
       if (!state.coach) return;
@@ -2876,7 +2883,8 @@ function renderCoach(pending = null) {
       ${open ? `<label class="btn icon-pick" aria-label="Приложить фото или скриншот">${ICONS.image}<input type="file" accept="image/*" id="coach-file"></label>` : ""}
       <textarea id="coach-text" rows="1" placeholder="${left ? "Напиши коучу…" : "Продолжим завтра"}" ${open ? "" : "disabled"} maxlength="2000"></textarea>
       ${open ? micButton("coach-text") : ""}
-      <button class="primary" ${open ? "" : "disabled"} aria-label="Отправить">${ICONS.up}</button>
+      ${pending ? `<button type="button" class="primary coach-stop" data-act="coach-stop" aria-label="Остановить">${ICONS.stop}</button>`
+        : `<button class="primary" ${open ? "" : "disabled"} aria-label="Отправить">${ICONS.up}</button>`}
     </form>
     <div id="coach-error" class="error"></div>`;
   window.scrollTo(0, document.body.scrollHeight);
@@ -2896,14 +2904,28 @@ function renderCoach(pending = null) {
   app.querySelectorAll("[data-starter]").forEach((b) => b.addEventListener("click", () => sendCoach(COACH_STARTERS[Number(b.dataset.starter)])));
 }
 
+// The message on its way: «стоп» aborts the wait and tells the server to keep nothing of it.
+let coachSending = null; // { rid, ctl }
+
+function stopCoach() {
+  const s = coachSending;
+  if (!s) return;
+  s.ctl.abort();
+  // The server may already be writing the answer down: this takes it back out. A failure here costs
+  // nothing but a stray message in the chat, which loadCoach shows next time.
+  api("/api/coach/stop", { method: "POST", json: { rid: s.rid } }).catch(() => {});
+}
+
 async function sendCoach(text) {
   text = text.trim();
   const image = coachImage;
-  if (!text && !image) return;
+  if ((!text && !image) || coachSending) return;
   coachImage = null; // the composer is cleared while the message is on its way; restored if it fails
+  const mine = coachSending = { rid: crypto.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`, ctl: new AbortController() };
   renderCoach({ text, image: !!image });
   try {
-    const r = await api("/api/coach", { method: "POST", json: image ? { text, image: image.data } : { text } });
+    const r = await api("/api/coach", { method: "POST", signal: mine.ctl.signal,
+      json: image ? { text, image: image.data, rid: mine.rid } : { text, rid: mine.rid } }).finally(() => { coachSending = null; });
     if (image) URL.revokeObjectURL(image.url);
     state.coach.messages.push(...r.messages);
     state.coach.used_today = r.used_today;
@@ -2912,10 +2934,13 @@ async function sendCoach(text) {
     if (state.view === "coach") renderCoach();
   } catch (err) {
     if (image && !coachImage) coachImage = image;
-    if (state.view !== "coach") return toast(err.message);
+    const stopped = err.status === -1 || err.status === 409;
+    if (state.view !== "coach") return stopped ? undefined : toast(err.message);
     renderCoach();
-    $("#coach-text").value = text;
-    $("#coach-error").textContent = err.message;
+    const ta = $("#coach-text");
+    ta.value = text;
+    ta.oninput();
+    if (!stopped) $("#coach-error").textContent = err.message;
   }
 }
 
@@ -3549,9 +3574,18 @@ function exerciseCard(x, active) {
     ${x.note ? `<div class="small muted wkx-line wkx-note">${esc(x.note)}</div>` : ""}
     ${prev ? `<div class="small muted wkx-line">В прошлый раз: ${esc(prev)}</div>` : ""}
     <button class="link wkx-how with-ico" data-ex-card="${x.exercise.id}" data-ex-name="${esc(x.exercise.name)}" data-ex-measure="${m}">${ICONS.bulb}Техника и рекорды</button>
+    ${x.skipped ? "" : `<div class="wkx-asks">${WK_ASKS.filter((q) => !q[2] || q[2] === m).map((q) =>
+      `<button class="chip" data-act="wk-ask" data-q="${WK_ASKS.indexOf(q)}" data-name="${esc(x.exercise.name)}">${q[0]}</button>`).join("")}</div>`}
     ${rows}${entry}
   </div>`;
 }
+
+// Questions to the coach between sets, one tap each: [chip, the message, the only measure it suits].
+const WK_ASKS = [
+  ["Какой вес?", (n) => `Какой вес взять сейчас в упражнении «${n}»?`, "weight_reps"],
+  ["Чем заменить?", (n) => `Чем заменить упражнение «${n}» в этой тренировке?`],
+  ["Отдых?", (n) => `Сколько отдыхать между подходами в упражнении «${n}»?`],
+];
 
 // The one thing to do now, at the bottom within reach of the thumb; the second one quieter above it.
 function workoutBar(x) {
@@ -3702,6 +3736,10 @@ app.addEventListener("click", (e) => {
   if (act === "wk-back") return wkExit();
   if (act === "wk-finish") return openWorkoutFinish();
   if (act === "wk-coach") return openCoachWith("", false);
+  if (act === "wk-ask") {
+    const q = e.target.closest("[data-act]").dataset;
+    return openCoachWith(WK_ASKS[Number(q.q)][1](q.name), true);
+  }
   if (act === "wk-add-ex") return openExercisePicker();
   if (act === "wk-rest-plus" || act === "wk-rest-minus") {
     const now = Date.now(), step = REST_STEP * 1000, total = wkUi.restTotal || Math.max(0, wkUi.restUntil - now);

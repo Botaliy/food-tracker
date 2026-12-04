@@ -7,7 +7,9 @@ import logging
 import json
 import re
 import secrets
+import threading
 import zipfile
+from time import monotonic
 from types import SimpleNamespace
 from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -1655,6 +1657,38 @@ BAD_IMAGE = "Не получилось прочитать изображение
 class CoachIn(BaseModel):
     text: str = Field("", max_length=coach.MAX_MESSAGE_CHARS)
     image: str | None = Field(None, max_length=MAX_COACH_IMAGE_CHARS)  # base64 or a data: URL
+    rid: str | None = Field(None, min_length=8, max_length=64)  # the client's id of this request, to stop it by
+
+
+class CoachStopIn(BaseModel):
+    rid: str = Field(min_length=8, max_length=64)
+
+
+# «Стоп» on a message sent by mistake. The process is one, so this lives in memory:
+# (user id, rid) -> when it was asked to stop, and -> the two saved messages of a request that had
+# already finished. Entries older than STOP_KEEP_S go on the next write.
+STOP_KEEP_S = 600
+_coach_stops: dict[tuple[int, str], float] = {}
+_coach_done: dict[tuple[int, str], tuple[float, int, int]] = {}
+_coach_lock = threading.Lock()
+
+
+def _coach_prune(now: float) -> None:
+    for d in (_coach_stops, _coach_done):
+        for k in [k for k, v in d.items() if now - (v if isinstance(v, float) else v[0]) > STOP_KEEP_S]:
+            del d[k]
+
+
+def _coach_stopped(user_id: int, rid: str | None) -> bool:
+    """Whether this request was asked to stop; asked once, answered once."""
+    if rid is None:
+        return False
+    with _coach_lock:
+        return _coach_stops.pop((user_id, rid), None) is not None
+
+
+def _coach_stop_error() -> HTTPException:
+    return HTTPException(status_code=409, detail="Остановлено")
 
 
 def _coach_image(raw: str) -> bytes:
@@ -1689,6 +1723,8 @@ def coach_say(body: CoachIn, user: User = Depends(auth.current_user), db: Sessio
     model = get_settings().coach_model
     today = _today(user)
     expenditure = _energy(db, user, today, _daily_rows(db, user, today - timedelta(days=6), today))
+    if _coach_stopped(user.id, body.rid):  # stopped before the model was asked: nothing is spent
+        raise _coach_stop_error()
     try:
         reply = coach.ask(db, user, text, extra={"expenditure": expenditure}, image=image)
     except coach.CoachErrorWithResponse as exc:
@@ -1697,6 +1733,8 @@ def coach_say(body: CoachIn, user: User = Depends(auth.current_user), db: Sessio
     except coach.CoachError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     usage.record_call(db, user, reply.response, model=model)
+    if _coach_stopped(user.id, body.rid):  # stopped while the model was answering: paid for, but not kept
+        raise _coach_stop_error()
     actions = _proposals(db, user, reply.calls)
     answer_text = reply.text or (coach.NO_TEXT_REPLY if actions else NO_ACTION_REPLY)
     mine = ChatMessage(user_id=user.id, role="user", content=text, has_image=image is not None)
@@ -1704,8 +1742,41 @@ def coach_say(body: CoachIn, user: User = Depends(auth.current_user), db: Sessio
                          actions=json.dumps(actions, ensure_ascii=False) if actions else None)
     db.add_all([mine, answer])
     db.commit()
+    if body.rid is not None:
+        with _coach_lock:
+            now = monotonic()
+            _coach_prune(now)
+            stopped = _coach_stops.pop((user.id, body.rid), None) is not None  # the stop came during the save
+            if not stopped:
+                _coach_done[(user.id, body.rid)] = (now, mine.id, answer.id)
+        if stopped:
+            _coach_forget(db, user, mine.id, answer.id)
+            raise _coach_stop_error()
     return {"messages": [_msg_dict(m) for m in (mine, answer)],
             **_chat_state(db, user), "spent_today": round(usage.spent_today(db, user), 4)}
+
+
+def _coach_forget(db: Session, user: User, *ids: int) -> None:
+    """Take a stopped request's two messages out of the chat. A proposal already accepted stays done:
+    only its card goes."""
+    db.query(ChatMessage).filter(ChatMessage.user_id == user.id, ChatMessage.id.in_(ids)).delete(synchronize_session=False)
+    db.commit()
+
+
+@router.post("/coach/stop")
+def coach_stop(body: CoachStopIn, user: User = Depends(auth.current_user), db: Session = Depends(get_db)):
+    """«Стоп»: the request with this rid leaves nothing in the chat, whether it is still waiting for
+    the model (it will see the mark) or has just finished (its messages are deleted)."""
+    key = (user.id, body.rid)
+    with _coach_lock:
+        now = monotonic()
+        _coach_prune(now)
+        done = _coach_done.pop(key, None)
+        if done is None:
+            _coach_stops[key] = now
+    if done is not None:
+        _coach_forget(db, user, done[1], done[2])
+    return _chat_state(db, user)
 
 
 class ActionIn(BaseModel):

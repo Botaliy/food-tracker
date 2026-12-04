@@ -205,3 +205,53 @@ def test_text_only_reply_and_refusal_unchanged(client, db, coach_says):
     coach_says(tool_response("Длинный отв", WATER, stop_reason="max_tokens"))
     msg = ask(client)
     assert msg["text"] == "Длинный отв…" and msg["actions"] == []
+
+
+# ---------- «Стоп»: a message sent by mistake leaves nothing in the chat ----------
+
+RID = "rid-12345678"
+
+
+def test_stop_before_the_model_is_asked_spends_nothing(client, db, coach_says):
+    fake = coach_says(fake_response("Ок"))
+    assert client.post("/api/coach/stop", json={"rid": RID}).status_code == 200
+    r = client.post("/api/coach", json={"text": "случайно", "rid": RID})
+    assert r.status_code == 409 and r.json()["detail"] == "Остановлено"
+    assert fake.kwargs is None
+    assert db.query(ChatMessage).count() == 0 and db.query(ApiCall).count() == 0
+    # The mark is used up: the same text sent again goes through.
+    assert client.post("/api/coach", json={"text": "случайно", "rid": RID}).status_code == 200
+
+
+def test_stop_while_the_model_answers_is_paid_but_not_kept(client, db, admin, coach_says):
+    from app.routers import api
+
+    fake = coach_says(tool_response("Карточка ниже.", WATER))
+    create = fake.beta.messages.create
+
+    def create_and_stop(**kwargs):
+        api._coach_stops[(admin.id, RID)] = api.monotonic()  # what POST /coach/stop does meanwhile
+        return create(**kwargs)
+
+    fake.beta.messages.create = create_and_stop
+    r = client.post("/api/coach", json={"text": "случайно", "rid": RID})
+    assert r.status_code == 409
+    assert db.query(ChatMessage).count() == 0
+    assert db.query(ApiCall).count() == 1
+    assert client.get("/api/coach").json()["used_today"] == 0
+
+
+def test_stop_right_after_the_answer_takes_both_messages_back(client, db, coach_says):
+    coach_says(fake_response("Первый"))
+    client.post("/api/coach", json={"text": "раз"})
+    coach_says(fake_response("Второй"))
+    assert client.post("/api/coach", json={"text": "два", "rid": RID}).status_code == 200
+    make_user(db, "bob")
+    with TestClient(app) as other:  # someone else's stop with the same id touches nothing
+        other.post("/api/auth/login", json={"username": "bob", "password": "password1"})
+        assert other.post("/api/coach/stop", json={"rid": RID}).status_code == 200
+    assert len(client.get("/api/coach").json()["messages"]) == 4
+    r = client.post("/api/coach/stop", json={"rid": RID})
+    assert r.status_code == 200 and r.json()["used_today"] == 1
+    assert [m["text"] for m in client.get("/api/coach").json()["messages"]] == ["раз", "Первый"]
+    assert client.post("/api/coach/stop", json={"rid": "short"}).status_code == 422
