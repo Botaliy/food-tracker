@@ -81,6 +81,7 @@ def test_training_stats_from_plain_data():
     sessions = [(ago(400), bench, [w(50, 10)]), (ago(20), bench, [w(60, 10)]), (ago(1), bench, [w(65, 8), w(60, 8)])]
     s = tr.training_stats(D, workouts, sessions)
     assert len(s["weeks"]) == 12 and s["weeks"][-1]["start"] == MON.isoformat()
+    assert s["today"] == D.isoformat()
     assert s["weeks"][-1] == {"start": MON.isoformat(), "workouts": 2, "minutes": 75, "sets": 2, "volume_kg": 1000.0}
     assert s["weeks"][-4] == {"start": (MON - timedelta(weeks=3)).isoformat(), "workouts": 1, "minutes": 60, "sets": 1, "volume_kg": 600.0}
     assert s["calendar"] == [{"date": ago(20).isoformat(), "workouts": 1, "minutes": 60},

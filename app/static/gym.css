@@ -55,6 +55,9 @@ html.gym .wk-ring .val { stroke: var(--accent); }
 /* «Сегодня»: this week, Monday to Sunday */
 .gym-week { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; padding: 12px 8px; }
 .gym-wd { display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--muted); }
+button.gym-wd { background: none; border: 0; padding: 4px 0; margin: -4px 0; border-radius: 12px; box-shadow: none; min-height: 0; font-family: inherit; cursor: pointer; }
+button.gym-wd:disabled { opacity: 1; cursor: default; }
+button.gym-wd:active:not(:disabled) { background: var(--line); }
 .gym-wd i {
   font-style: normal; width: 100%; max-width: 38px; aspect-ratio: 1; border-radius: 50%; display: grid; place-items: center;
   background: var(--track); color: var(--text); font-size: 14px; font-weight: 700;
@@ -171,6 +174,7 @@ button.link.gpl-delete { justify-self: center; color: var(--danger); }
 
 /* the editor: days as cards, an exercise per row with its arrows, the save bar at the bottom */
 input.ged-name { font-size: 18px; font-weight: 650; margin-bottom: 12px; }
+textarea.ged-goal { width: 100%; resize: none; margin-bottom: 12px; }
 .ged-day { padding: 10px 10px 12px; }
 .ged-day.bad { border-color: var(--danger); }
 .ged-day-head { display: flex; align-items: center; gap: 0; }

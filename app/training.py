@@ -217,6 +217,7 @@ class _ProgramIn(BaseModel):
 
 class ProgramIn(_ProgramIn):
     days: list[PlanDayIn] = Field(min_length=1, max_length=7)
+    edit: bool = False  # the coach's word that this is the current program changed, not another one
 
 
 class ProgramEditIn(_ProgramIn):
@@ -247,7 +248,7 @@ def item_line(i: dict) -> str:
 
 
 def program_summary(p: dict) -> dict:
-    return {"name": p["name"], "goal": p["goal"],
+    return {"name": p["name"], "goal": p["goal"], "edit": bool(p.get("edit")),
             "days": [{"name": d["name"], "exercises": [item_line(i) for i in d["exercises"]]} for d in p["days"]]}
 
 
@@ -325,10 +326,52 @@ def _program_exercise(e: Exercise, position: int, item: dict) -> ProgramExercise
         note=item["note"] or None)
 
 
+def edits_active(db: Session, user_id: int, payload: dict) -> bool:
+    """Whether a save_program card changes the active program rather than starting another one:
+    the coach says so, or it has the same name."""
+    p = active_program(db, user_id)
+    return p is not None and (bool(payload.get("edit")) or norm(payload["name"]) == norm(p.name))
+
+
+def _matched_days(old: list, names: list[str]) -> list:
+    """For each new day, the old day it continues, or None: by name, each old day once; when the
+    number of days is the same, a renamed day continues the one in its place."""
+    left = list(old)
+    out = []
+    for name in names:
+        day = next((d for d in left if norm(d.name) == norm(name)), None)
+        if day is not None:
+            left.remove(day)
+        out.append(day)
+    if len(old) == len(names):
+        for i, day in enumerate(out):
+            if day is None and old[i] in left:
+                out[i] = old[i]
+                left.remove(old[i])
+    return out
+
+
 def create_program(db: Session, user: User, payload: dict) -> Program:
-    """The accepted save_program card: the active program is archived, this one becomes active. No commit."""
-    archive_active(db, user.id)
+    """The accepted save_program card. An edit (see edits_active) changes the active program in place:
+    its days keep their ids, so «был тогда-то» and the next day survive; the days not sent go.
+    Otherwise the active program is archived and this one becomes active. No commit."""
     known: dict[str, Exercise] = {}
+    if edits_active(db, user.id, payload):
+        p = active_program(db, user.id)
+        days = _matched_days(list(p.days), [d["name"] for d in payload["days"]])
+        for day in [d for d in p.days if d not in days]:
+            p.days.remove(day)  # a workout done on it stays, with no day (ON DELETE SET NULL)
+        p.name, p.goal = payload["name"], payload["goal"]
+        for i, (d, day) in enumerate(zip(payload["days"], days)):
+            if day is None:
+                day = ProgramDay()
+                p.days.append(day)
+            day.name, day.position = d["name"], i
+            day.exercises.clear()
+            day.exercises.extend(_program_exercise(resolve_exercise(db, user, item, known), j, item)
+                                 for j, item in enumerate(d["exercises"]))
+        return p
+    archive_active(db, user.id)
     p = Program(user_id=user.id, name=payload["name"], goal=payload["goal"], active=True)
     for i, d in enumerate(payload["days"]):
         day = ProgramDay(position=i, name=d["name"])
@@ -798,6 +841,7 @@ def training_stats(today: date, workouts, sessions) -> dict:
             fresh.append({"exercise": {"id": _get(e, "id"), "name": _get(e, "name"), "measure": _get(e, "measure")}, **r})
     fresh.sort(key=lambda x: x["date"], reverse=True)
     return {
+        "today": today.isoformat(),  # the profile's day: the screen marks it, whatever the phone's clock says
         "weeks": [{"start": d.isoformat(), **v, "volume_kg": round(v["volume_kg"], 1)} for d, v in weeks.items()],
         "calendar": [{"date": d.isoformat(), **v} for d, v in sorted(days.items())],
         "muscles": muscle_sets(today, [(day, _get(e, "muscle"), len(sets)) for day, e, sets in sessions]),

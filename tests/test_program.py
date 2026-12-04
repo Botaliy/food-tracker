@@ -224,7 +224,7 @@ def test_save_program_card_then_accept(client, db, coach_says):
     msg = ask(client)
     [action] = msg["actions"]
     assert (action["type"], action["status"]) == ("save_program", "pending")
-    assert action["summary"] == {"name": "Фулбади", "goal": "3 дня в неделю", "days": [
+    assert action["summary"] == {"name": "Фулбади", "goal": "3 дня в неделю", "edit": False, "days": [
         {"name": "День A", "exercises": ["Жим штанги лёжа — 3×8–12 · 60 кг", "жим ШТАНГИ лежа — 3×8–12 · 60 кг"]},
         {"name": "День B", "exercises": ["Планка — 3×0:45", "Бег — 20 мин · 3 км", "Мой странный подъём — 3×10–15"]},
     ]}
@@ -466,3 +466,63 @@ def test_action_line_plan_workout(n, word):
 def test_system_prompt_has_the_catalog():
     assert "{catalog}" not in coach.SYSTEM
     assert "Жим штанги лёжа" in coach.SYSTEM
+
+
+# ---------- the coach changes the program in place ----------
+
+def test_an_edit_keeps_the_days_and_their_history(client, db, coach_says):
+    coach_says(tool_response("Ниже.", save_call()))
+    msg = ask(client)
+    assert decide(client, msg, msg["actions"][0]).status_code == 200
+    before = client.get("/api/program").json()
+    a, b = before["days"]
+    w = start(client, program_day_id=a["id"])
+    put_set(client, w, w["exercises"][0]["id"])
+    finish(client, w)
+
+    # Day B renamed and changed, a third day added, the name of the program is new too.
+    edited = {"name": "Фулбади 2.0", "goal": "без становой", "edit": True, "days": [
+        {"name": "День A", "exercises": [BENCH]},
+        {"name": "День B — ноги", "exercises": [SQUAT]},
+    ]}
+    coach_says(tool_response("Поправил.", save_call(edited)))
+    msg = ask(client)
+    [action] = msg["actions"]
+    assert action["summary"]["edit"] is True
+    assert decide(client, msg, action).status_code == 200
+    after = client.get("/api/program").json()
+    assert db.query(Program).count() == 1
+    assert (after["id"], after["name"], after["goal"]) == (before["id"], "Фулбади 2.0", "без становой")
+    assert [d["id"] for d in after["days"]] == [a["id"], b["id"]]
+    assert [d["name"] for d in after["days"]] == ["День A", "День B — ноги"]
+    assert after["days"][0]["last_done"] == _local_today().isoformat()
+    assert after["next_day_id"] == b["id"]
+    assert [[e["exercise"]["name"] for e in d["exercises"]] for d in after["days"]] == [["Жим штанги лёжа"], ["Приседания со штангой"]]
+
+
+def test_the_same_name_is_an_edit_and_another_name_a_new_program(client, db, coach_says):
+    user = make_user(db, "edits")
+    p = give_program(db, user)
+    day_ids = [d.id for d in p.days]
+    # No word from the coach, the same name: the day sent stays, the one not sent goes, new ones are added.
+    # (With as many days as before, a renamed day would continue the one in its place: the test above.)
+    same = tr.ProgramIn.model_validate({**PROGRAM, "name": " фулбади ", "days": [
+        {"name": "Кардио", "exercises": [RUN]}, PROGRAM["days"][1], {"name": "День C", "exercises": [PLANK]}]}).model_dump()
+    assert tr.edits_active(db, user.id, same)
+    assert tr.create_program(db, user, same) is p
+    db.commit()
+    assert [d.name for d in p.days] == ["Кардио", "День B", "День C"] and p.days[1].id == day_ids[1]
+    assert p.days[0].id not in day_ids and db.get(ProgramDay, day_ids[0]) is None
+
+    other = tr.ProgramIn.model_validate({**PROGRAM, "name": "Сплит"}).model_dump()
+    assert not tr.edits_active(db, user.id, other)
+    q = tr.create_program(db, user, other)
+    db.commit()
+    assert q is not p and q.active and not p.active and p.archived_at is not None
+
+
+def test_an_edit_with_no_program_makes_one(db):
+    user = make_user(db, "first")
+    p = tr.create_program(db, user, tr.ProgramIn.model_validate({**PROGRAM, "edit": True}).model_dump())
+    db.commit()
+    assert p.active and db.query(Program).filter_by(user_id=user.id).count() == 1

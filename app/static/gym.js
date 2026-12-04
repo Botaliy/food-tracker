@@ -147,9 +147,9 @@ function renderTraining() {
   } else {
     // Nothing yet: how it works instead of empty blocks. Only when every answer says so.
     const fresh = prog.status === "fulfilled" && !prog.value && last.status === "fulfilled" && !list.length && sum.status === "fulfilled" && !total;
-    body = `${gymTop("Сегодня", new Date().toLocaleDateString("ru-RU", { weekday: "long", day: "numeric", month: "long" }))}
+    body = `${gymTop("Сегодня", new Date(`${gymToday()}T12:00`).toLocaleDateString("ru-RU", { weekday: "long", day: "numeric", month: "long" }))}
       ${w ? workoutBanner(w) : ""}
-      ${gymWeek(stats ? stats.calendar.map((c) => c.date) : list.map((x) => x.day), w)}
+      ${gymWeek(stats ? stats.calendar.map((c) => c.date) : list.map((x) => x.day), w, list)}
       ${fresh ? `<div class="card wk-steps"><b>Как это устроено</b><ol>
         <li>Составь программу с коучем или начни пустую тренировку</li>
         <li>Отмечай подходы: секундомер и отдых считаются сами</li>
@@ -171,10 +171,15 @@ function renderTraining() {
   if (tab === "programs") gymPgFetch();
 }
 
+// The day the server calls today (the profile's time zone), so the marks agree with the counted weeks;
+// the phone's own date until the statistics are here.
+const gymToday = () => state.gymStats?.today || isoDate(new Date());
+
 // Monday to Sunday of this week: a filled circle on a day with a workout, a ring around today.
 // dates: the days with a finished workout (the stats' calendar, or the recent list without it).
-function gymWeek(dates, going) {
-  const now = new Date(), today = isoDate(now);
+// A day opens its workout's log when the recent list has it (the newest of the day), else «Статистика».
+function gymWeek(dates, going, recent = []) {
+  const today = gymToday(), now = new Date(`${today}T12:00`);
   const mon = new Date(now.getFullYear(), now.getMonth(), now.getDate() - ((now.getDay() + 6) % 7));
   const done = new Set(dates);
   if (going?.day) done.add(going.day);
@@ -183,9 +188,11 @@ function gymWeek(dates, going) {
   const days = names.map((n, i) => {
     const d = new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + i), iso = isoDate(d);
     const cls = [done.has(iso) && "done", iso === today && "today", iso > today && "later"].filter(Boolean).join(" ");
-    return `<div class="gym-wd ${cls}"><span>${n}</span><i>${d.getDate()}</i></div>`;
+    const w = recent.find((x) => x.day === iso);
+    const what = `${d.toLocaleDateString("ru-RU", { weekday: "long", day: "numeric", month: "long" })}${done.has(iso) ? ", была тренировка" : ""}`;
+    return `<button class="gym-wd ${cls}" ${w ? `data-workout-open="${w.id}"` : 'data-gtab-go="stats"'} aria-label="${esc(what)}" ${iso > today ? "disabled" : ""}><span>${n}</span><i>${d.getDate()}</i></button>`;
   }).join("");
-  return `<div class="card gym-week" role="img" aria-label="Тренировки на этой неделе: ${[...done].filter((d) => d >= isoDate(mon) && d <= today).length}">${days}</div>`;
+  return `<div class="card gym-week" role="group" aria-label="Тренировки на этой неделе: ${[...done].filter((d) => d >= isoDate(mon) && d <= today).length}">${days}</div>`;
 }
 
 // The picked day's chip in view: the next day may sit past the edge of the row.
@@ -245,7 +252,7 @@ function gstHtml(s) {
 // 12 weeks as columns (Monday on top), a day with a workout filled: brighter from 45 minutes or two workouts.
 function gstCalendar(s) {
   const byDay = new Map(s.calendar.map((c) => [c.date, c]));
-  const today = isoDate(new Date()), names = ["пн", "", "ср", "", "пт", "", "вс"];
+  const today = s.today || isoDate(new Date()), names = ["пн", "", "ср", "", "пт", "", "вс"];
   const starts = s.weeks.map((w) => new Date(`${w.start}T12:00`));
   const day = (i, r) => isoDate(new Date(starts[i].getFullYear(), starts[i].getMonth(), starts[i].getDate() + r));
   // A month's name over the week its 1st falls in; over the first week too, unless the next one has a name.
@@ -615,6 +622,7 @@ async function gymPgDelete(btn) {
   try {
     await api(`/api/programs/${p.id}`, { method: "DELETE" });
     toast("Программа удалена");
+    gymEdDropDraft(p.id);
     Object.assign(state.gymPg, { level: "list", id: null });
     gymPgReload();
     if (history.state?.gymDepth) history.back();
@@ -648,21 +656,33 @@ function gymEdFrom(p) {
   return ed;
 }
 
+// A draft per program (and one for a new one): { key: { at, ed } }, the newest GYM_DRAFTS kept.
+const GYM_DRAFTS = 8;
+function gymDrafts() {
+  const all = readStored("gym-drafts", null);
+  if (all) return all;
+  const old = readStored("gym-draft", null); // the only draft of the earlier versions
+  return old?.key != null && old.ed ? { [old.key]: { at: old.at, ed: old.ed } } : {};
+}
+function gymDraftPut(key, draft) {
+  const all = gymDrafts();
+  if (!draft && !(key in all)) return;
+  if (draft) all[key] = draft;
+  else delete all[key];
+  store("gym-drafts", Object.fromEntries(Object.entries(all).sort((a, b) => b[1].at - a[1].at).slice(0, GYM_DRAFTS)));
+  store("gym-draft", null);
+}
 function gymEdStash() {
   if (!gymEd) return;
-  const key = gymEdKey(gymEd.id);
-  if (gymEdDirty()) store("gym-draft", { key, at: Date.now(), ed: { id: gymEd.id, name: gymEd.name, goal: gymEd.goal, days: gymEd.days } });
-  else if (readStored("gym-draft", null)?.key === key) store("gym-draft", null);
+  gymDraftPut(gymEdKey(gymEd.id), gymEdDirty() ? { at: Date.now(), ed: { id: gymEd.id, name: gymEd.name, goal: gymEd.goal, days: gymEd.days } } : null);
 }
-function gymEdDropDraft(id) {
-  if (readStored("gym-draft", null)?.key === gymEdKey(id)) store("gym-draft", null);
-}
+const gymEdDropDraft = (id) => gymDraftPut(gymEdKey(id), null);
 
 // p: the program to edit, null for a new one; from: the level it was opened from.
 function gymEdOpen(p, from) {
   const fresh = gymEdFrom(p);
-  const saved = readStored("gym-draft", null);
-  if (saved?.key === gymEdKey(fresh.id) && saved.ed?.days && gymEdSig(saved.ed) !== fresh.base) {
+  const saved = gymDrafts()[gymEdKey(fresh.id)];
+  if (saved?.ed?.days && gymEdSig(saved.ed) !== fresh.base) {
     gymEdPending = { fresh, saved, from };
     const when = new Date(saved.at).toLocaleString("ru-RU", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
     return openSheet(`<div class="row between"><h2>Есть черновик</h2><button class="ghost" data-close aria-label="Закрыть">${ICONS.close}</button></div>
@@ -692,6 +712,8 @@ function gymEdBodyHtml() {
   const ed = gymEd, n = ed.days.length;
   return `<label for="ged-name">Название</label>
     <input id="ged-name" class="ged-name" maxlength="60" value="${esc(ed.name)}" placeholder="Например, Фулбади 3 дня" autocomplete="off" enterkeyhint="done">
+    <label for="ged-goal">Цель и условия</label>
+    <textarea id="ged-goal" class="ged-goal" rows="2" maxlength="300" placeholder="Например: масса, 3 дня в неделю, зал">${esc(ed.goal)}</textarea>
     ${ed.days.map((d, i) => `<div class="card ged-day${ed.bad.includes(i) ? " bad" : ""}" data-ged-day="${i}">
       <div class="ged-day-head">
         <input class="ged-day-name" data-ged-day-name="${i}" maxlength="60" value="${esc(d.name)}" placeholder="День ${i + 1}" aria-label="Название дня ${i + 1}" autocomplete="off" enterkeyhint="done">
@@ -768,7 +790,7 @@ async function gymEdSave(btn) {
     toast(ed.bad.length > 1 ? "В некоторых днях нет упражнений" : `В дне «${d.name || `День ${ed.bad[0] + 1}`}» нет упражнений`);
     return document.querySelector(`[data-ged-day="${ed.bad[0]}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" });
   }
-  const json = { name: ed.name, goal: ed.goal, days: ed.days.map((d) => ({ id: d.id, name: d.name.trim(), exercises: d.exercises.map((x) => ({
+  const json = { name: ed.name, goal: ed.goal.trim(), days: ed.days.map((d) => ({ id: d.id, name: d.name.trim(), exercises: d.exercises.map((x) => ({
     exercise_id: x.exercise.id, sets: x.sets, reps_min: x.reps_min, reps_max: x.reps_max, weight_kg: x.weight_kg, seconds: x.seconds,
     distance_km: x.distance_km, rest_s: x.rest_s, note: x.note })) })) };
   btn.disabled = true;
@@ -853,7 +875,7 @@ function gymPickOpen(day) {
   openSheet(`<div class="row between"><h2>Добавить упражнение</h2><button class="ghost" data-close aria-label="Закрыть">${ICONS.close}</button></div>
     <span class="search-field">${ICONS.search}<input id="gpk-q" type="search" placeholder="Найти упражнение" aria-label="Найти упражнение" autocomplete="off" enterkeyhint="search"></span>
     <div class="gym-chips">${[["", "Все"], ...MUSCLES.map((m) => [m, m])].map(([v, l]) => `<button class="chip-btn ${v ? "" : "on"}" data-gpk-muscle="${esc(v)}">${esc(l)}</button>`).join("")}</div>
-    <div id="gpk-list">${gymExListHtml(gymPick, "data-gpk", ICONS.plus)}</div>`);
+    <div id="gpk-list">${gymPickHtml()}</div>`);
   gymPickLoad("");
 }
 
@@ -874,9 +896,34 @@ function gymPickLoad(q) {
   }, q ? 250 : 0);
 }
 
+// The list, and under it «Создать …» when no exercise is called what is typed.
+function gymPickHtml() {
+  const key = gymPick.q.toLowerCase();
+  const own = gymPick.list && key && !gymPick.list.some((e) => e.name.toLowerCase() === key);
+  return gymExListHtml(gymPick, "data-gpk", ICONS.plus)
+    + (own ? `<button class="ghost-line block with-ico ex-new-btn" data-gpk-new>${ICONS.plus}<span>Создать «${esc(gymPick.q)}»</span></button>` : "");
+}
+
 function gymPickPaint() {
   const box = document.getElementById("gpk-list");
-  if (box && gymPick) box.innerHTML = gymExListHtml(gymPick, "data-gpk", ICONS.plus);
+  if (box && gymPick) box.innerHTML = gymPickHtml();
+}
+
+// The user's own exercise from the form under the list: made (or found by name) and added to the day.
+async function gymPickCreate(btn) {
+  const form = btn.closest(".ex-new"), measure = form.querySelector("[data-measure].on").dataset.measure, pick = gymPick;
+  btn.disabled = true;
+  try {
+    const ex = await api("/api/exercises", { method: "POST", json: { name: form.dataset.name, muscle: document.getElementById("ex-muscle").value,
+      measure, equipment: measure === "distance" ? "кардио" : "другое" } });
+    if (gymPick !== pick) return;
+    pick.list = [...(pick.list || []).filter((e) => e.id !== ex.id), ex];
+    gymPickAdd(ex.id);
+  } catch (err) {
+    btn.disabled = false;
+    if (err.status === 401) { closeSheet(); return renderAuth(); }
+    toast(err.status === 0 ? "Нужна сеть" : err.message);
+  }
 }
 
 function gymPickAdd(id) {
@@ -1015,6 +1062,10 @@ document.getElementById("sheet-body").addEventListener("click", (e) => {
     for (const x of sheetBody.querySelectorAll("[data-gpk-muscle]")) x.classList.toggle("on", x === mus);
     return gymPickPaint();
   }
+  const own = t.closest("[data-gpk-new]");
+  if (own && gymPick) { own.outerHTML = exCreateForm(gymPick.q, "data-gpk-create"); return; }
+  const create = t.closest("[data-gpk-create]");
+  if (create && gymPick) return gymPickCreate(create);
   const pick = t.closest("[data-gpk]");
   if (pick) gymPickAdd(Number(pick.dataset.gpk));
 });
@@ -1039,6 +1090,7 @@ document.getElementById("app").addEventListener("input", (e) => {
   if (gymEd && state.gymPg?.level === "edit") {
     const t = e.target;
     if (t.id === "ged-name") gymEd.name = t.value;
+    else if (t.id === "ged-goal") gymEd.goal = t.value;
     else if (t.dataset.gedDayName != null) gymEd.days[Number(t.dataset.gedDayName)].name = t.value;
     else return;
     return gymEdStash();

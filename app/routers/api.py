@@ -1551,7 +1551,9 @@ def _proposal_payload(db: Session, user: User, call: coach.ToolCall) -> dict:
         return {"steps": None if steps is None else int(steps), "active_kcal": None if kcal is None else round(kcal),
                 "date": today.isoformat()}
     if call.name == "save_program":
-        return tr.ProgramIn.model_validate(raw).model_dump()
+        p = tr.ProgramIn.model_validate(raw).model_dump()
+        p["edit"] = tr.edits_active(db, user.id, p)  # what the card says is what accepting it does
+        return p
     if call.name == "plan_workout":
         return tr.PlannedWorkoutIn.model_validate(raw).model_dump()
     raise ValueError(f"unknown tool {call.name!r}")

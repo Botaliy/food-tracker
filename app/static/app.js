@@ -1027,6 +1027,8 @@ app.addEventListener("click", (e) => {
   } else if (act === "ex-history") {
     const ex = state.training?.exercises.find((x) => x.id === Number(e.target.closest("[data-ex]").dataset.ex));
     if (ex) openExerciseHistory(ex.id, ex.name, ex.measure);
+  } else if (act === "gym-stats") {
+    loadTraining("stats");
   } else if (act === "meas-add") {
     openMeasureForm();
   } else if (act === "meas-kind") {
@@ -1065,16 +1067,13 @@ async function loadStats() {
   showSkeleton("reports");
   state.view = "reports";
   try {
-    const [stats, review, found, recap, measures] = await Promise.all([
+    const [stats, review, found, recap] = await Promise.all([
       api(`/api/stats?days=${state.statsDays}`),
       state.review ? Promise.resolve(state.review) : api("/api/review"),
       api("/api/insights").catch(() => []),
       api("/api/recap").catch(() => null),
-      // Extras: Reports open without them if they fail.
-      api("/api/measurements").catch(() => null),
     ]);
     state.recap = recap;
-    state.measures = measures;
     state.stats = stats;
     state.review = review;
     state.insights = found;
@@ -1173,7 +1172,7 @@ function renderStats() {
         <button class="primary" data-act="save-weight" type="button">${todayW ? "Обновить" : "Записать"}</button>
       </form>
     </div>
-    ${measuresCard(state.measures)}
+    <button class="ghost-line block with-ico meas-empty" data-act="gym-stats">${ICONS.dumbbell}Замеры тела и прогресс в упражнениях — в «Тренировках»</button>
     ${energyCard(s)}
     <div class="card">
       <b>БЖУ в среднем за день</b>
@@ -2732,9 +2731,12 @@ function actionBody(a) {
   return "";
 }
 
+// A save_program card that changes the current program says so.
+const PROGRAM_EDIT_UI = { title: "Изменить программу", go: "Изменить", done: "Программа изменена" };
+
 function actionCard(m, a) {
-  const ui = ACTION_UI[a.type];
-  if (!ui) return ""; // a type an old cached shell doesn't know
+  if (!ACTION_UI[a.type]) return ""; // a type an old cached shell doesn't know
+  const ui = a.type === "save_program" && a.summary?.edit ? { ...ACTION_UI[a.type], ...PROGRAM_EDIT_UI } : ACTION_UI[a.type];
   const foot = a.status === "pending"
     ? `<div class="act-btns"><button class="primary grow" data-action-go="1">${ui.go || "Записать"}</button><button class="grow" data-action-go="0">Не надо</button></div>`
     : a.status === "done"
@@ -2761,7 +2763,7 @@ async function decideAction(card, accept) {
       // The diary and the norm changed underneath: the other tabs load fresh, the header numbers too.
       state.dayData = null; state.stats = null; state.profile = null;
       api("/api/me").then((me) => (state.me = me)).catch(() => {});
-      if (a.type === "save_program") toast("Программа сохранена. Она на вкладке „Тренировки“");
+      if (a.type === "save_program") toast(a.summary?.edit ? "Программа изменена" : "Программа сохранена. Она на вкладке „Тренировки“");
       if (a.type === "log_workout" && m.merged_into) toast("Добавлено к тренировке, записанной в приложении");
       if (a.type === "plan_workout") openWorkoutScreen();
     }
@@ -3817,13 +3819,13 @@ function renderExercises(q) {
   }
   box.innerHTML = html;
 }
-function exCreateForm(name) {
+function exCreateForm(name, attr = "data-ex-create") {
   return `<div class="card ex-new" data-name="${esc(name)}"><b>${esc(name)}</b>
     <label>Как считать</label>
     <div class="seg seg4">${Object.entries(MEASURE_LABEL).map(([k, l], i) => `<button type="button" data-measure="${k}" class="${i ? "" : "on"}">${l}</button>`).join("")}</div>
     <label>Группа мышц</label>
     <select id="ex-muscle">${MUSCLES.map((m) => `<option>${m}</option>`).join("")}</select>
-    <button class="primary block" data-ex-create style="margin-top:14px">Создать и добавить</button></div>`;
+    <button class="primary block" ${attr} style="margin-top:14px">Создать и добавить</button></div>`;
 }
 async function addExerciseToWorkout(id, btn) {
   if (btn) btn.disabled = true;
