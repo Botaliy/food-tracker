@@ -494,6 +494,85 @@ def test_history_of_someone_elses_exercise_is_404(client, db):
     assert client.get("/api/exercises/999999/history").status_code == 404
 
 
+# ---------- an exercise's card: records and how to do it ----------
+
+D1, D2, D3 = date(2026, 11, 1), date(2026, 11, 8), date(2026, 11, 15)
+
+
+@pytest.mark.parametrize("measure, sessions, expected", [
+    ("weight_reps", [], {"sessions": 0}),
+    ("weight_reps", [(D1, [{"weight_kg": 60, "reps": 10}, {"weight_kg": 60, "reps": 8}]),
+                     (D2, [{"weight_kg": 65, "reps": 5}]),
+                     (D3, [{"weight_kg": 65, "reps": 5}, {"weight_kg": 50, "reps": 12}])],
+     {"sessions": 3, "last_date": "2026-11-15", "best_weight": {"weight_kg": 65, "reps": 5, "date": "2026-11-08"},
+      "best_e1rm": {"value": 80.0, "date": "2026-11-01"}, "best_volume": {"kg": 1080.0, "date": "2026-11-01"}}),
+    # the same weight with more reps takes it; the order given does not matter
+    ("weight_reps", [(D2, [{"weight_kg": 80, "reps": 6}]), (D1, [{"weight_kg": 80, "reps": 5}])],
+     {"sessions": 2, "last_date": "2026-11-08", "best_weight": {"weight_kg": 80, "reps": 6, "date": "2026-11-08"},
+      "best_e1rm": {"value": 96.0, "date": "2026-11-08"}, "best_volume": {"kg": 480.0, "date": "2026-11-08"}}),
+    # 20 reps: no e1RM
+    ("weight_reps", [(D1, [{"weight_kg": 40, "reps": 20}])],
+     {"sessions": 1, "last_date": "2026-11-01", "best_weight": {"weight_kg": 40, "reps": 20, "date": "2026-11-01"},
+      "best_volume": {"kg": 800.0, "date": "2026-11-01"}}),
+    # no weight at all: the reps say something
+    ("weight_reps", [(D1, [{"weight_kg": None, "reps": 12}]), (D2, [{"weight_kg": 0, "reps": 15}])],
+     {"sessions": 2, "last_date": "2026-11-08", "best_reps": {"reps": 15, "date": "2026-11-08"}}),
+    ("reps", [(D1, [{"reps": 15}, {"reps": 12}]), (D2, [{"reps": 15}, {"reps": 10}, {"reps": 10}]), (D3, [{"reps": None}])],
+     {"sessions": 3, "last_date": "2026-11-15", "best_reps": {"reps": 15, "date": "2026-11-01"},
+      "best_total_reps": {"reps": 35, "date": "2026-11-08"}}),
+    ("time", [(D1, [{"seconds": 45}, {"seconds": 60}]), (D2, [{"seconds": 60}]), (D3, [{"seconds": None}])],
+     {"sessions": 3, "last_date": "2026-11-15", "best_seconds": {"seconds": 60, "date": "2026-11-01"}}),
+    ("time", [(D1, [{"seconds": None}])], {"sessions": 1, "last_date": "2026-11-01"}),
+    ("distance", [(D1, [{"seconds": 1200, "distance_km": 3.0}, {"seconds": 600, "distance_km": 1.256}]),
+                  (D2, [{"seconds": 2400, "distance_km": 4.0}])],
+     {"sessions": 2, "last_date": "2026-11-08", "best_distance": {"km": 4.26, "date": "2026-11-01"},
+      "best_minutes": {"minutes": 40.0, "date": "2026-11-08"}}),
+    ("distance", [(D1, [{"seconds": 1800}])],
+     {"sessions": 1, "last_date": "2026-11-01", "best_minutes": {"minutes": 30.0, "date": "2026-11-01"}}),
+])
+def test_records(measure, sessions, expected):
+    assert tr.records(measure, sessions) == expected
+
+
+def test_records_read_objects_too():
+    s = SimpleNamespace(weight_kg=50, reps=10, seconds=None, distance_km=None)
+    assert tr.records("weight_reps", [(D1, [s])])["best_volume"] == {"kg": 500.0, "date": "2026-11-01"}
+
+
+def test_exercise_card(client, db, monkeypatch):
+    monkeypatch.setattr(tr, "HISTORY_SESSIONS", 1)  # records go over every session, not the history's last ones
+    today = _local_today()
+    done_workout(client, db, "10:00", 60, [{"weight_kg": 80, "reps": 5}], day=today - timedelta(days=7))
+    done_workout(client, db, "11:00", 60, [{"weight_kg": 72.5, "reps": 10}, {"weight_kg": 72.5, "reps": 8}], day=today)
+    eid = ex_id(client, BENCH)
+    r = client.get(f"/api/exercises/{eid}")
+    assert r.status_code == 200
+    c = r.json()
+    assert {k: c[k] for k in ("id", "name", "measure", "own")} == {"id": eid, "name": BENCH, "measure": "weight_reps", "own": False}
+    assert c["guide"] is not None
+    assert c["records"] == {"sessions": 2, "last_date": today.isoformat(),
+                            "best_weight": {"weight_kg": 80, "reps": 5, "date": (today - timedelta(days=7)).isoformat()},
+                            "best_e1rm": {"value": 96.5, "date": today.isoformat()},
+                            "best_volume": {"kg": 1305.0, "date": today.isoformat()}}
+    assert len(client.get(f"/api/exercises/{eid}/history").json()) == 1
+
+
+def test_exercise_card_without_workouts(client):
+    c = client.get(f"/api/exercises/{ex_id(client, 'Планка')}").json()
+    assert c["records"] == {"sessions": 0} and c["measure"] == "time"
+
+
+def test_own_exercise_card_has_no_guide_and_is_404_for_others(client, db):
+    bob = bob_client(db)
+    mine = bob.post("/api/exercises", json={"name": "Мой кабель", "muscle": "грудь", "equipment": "другое",
+                                            "measure": "weight_reps"}).json()
+    c = bob.get(f"/api/exercises/{mine['id']}")
+    assert c.status_code == 200
+    assert c.json()["guide"] is None and c.json()["own"] is True and c.json()["records"] == {"sessions": 0}
+    assert client.get(f"/api/exercises/{mine['id']}").status_code == 404
+    assert client.get("/api/exercises/999999").status_code == 404
+
+
 # ---------- body measurements ----------
 
 def kind_of(r, kind):

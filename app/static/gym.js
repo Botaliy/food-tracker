@@ -220,6 +220,63 @@ function gymExHtml() {
     + MUSCLES.map((m) => { const l = shown.filter((e) => e.muscle === m); return l.length ? `<h3 class="sub">${esc(m)}</h3>${l.map(row).join("")}` : ""; }).join("");
 }
 
+// ---- an exercise's card: records, how to do it, the history; from «Упражнения» and the workout screen ----
+
+let excSeq = 0; // the card open now: an answer for an earlier one is dropped
+
+function openExerciseCard(id, name, measure) {
+  const seq = ++excSeq;
+  openSheet(`<div class="row between"><h2>${esc(name)}</h2><button class="ghost" data-close aria-label="Закрыть">${ICONS.close}</button></div>
+    <p class="muted small exc-meta" id="exc-meta"></p>
+    <div id="exc-main"><div class="exc-tiles"><div class="skeleton"></div><div class="skeleton"></div></div><div class="skeleton"></div></div>
+    <h3 class="sub">История</h3>
+    <div id="exc-hist"><div class="skeleton"></div></div>`);
+  const paint = (sel, html) => { const box = $(sel); if (box && seq === excSeq) box.innerHTML = html; };
+  const auth = () => { if (seq === excSeq) closeSheet(); renderAuth(); };
+  const fail = (err, what) => `<p class="muted small wk-fail">${esc(err.status === 0 ? `Нет сети — ${what} появится, когда будет связь` : err.message)}</p>`;
+  // Each block lives through the other's request failing.
+  api(`/api/exercises/${id}`).then((c) => {
+    paint("#exc-meta", esc([c.muscle, c.equipment, c.own && "моё"].filter(Boolean).join(" · ")));
+    paint("#exc-main", excRecordsHtml(c.measure, c.records) + excGuideHtml(c.guide));
+  }, (err) => err.status === 401 ? auth() : paint("#exc-main", fail(err, "этот блок")));
+  api(`/api/exercises/${id}/history`).then((list) => paint("#exc-hist", exHistoryHtml(list, name, measure)),
+    (err) => err.status === 401 ? auth() : paint("#exc-hist", fail(err, "история")));
+}
+
+// One tile per record: the number large, the unit small, the day it was set below.
+function excRecordsHtml(measure, r) {
+  if (!r.sessions) return '<p class="muted small exc-none">Ещё не делал — рекорды появятся после первой тренировки</p>';
+  const tile = (x, label, big, unit) => x ? `<div class="card gym-tile exc-tile"><b>${big}<small>${esc(unit)}</small></b>
+    <span>${label}</span><em>${esc(shortDate(x.date))}</em></div>` : "";
+  const tiles = {
+    weight_reps: () => [tile(r.best_weight, "Лучший вес", dec(r.best_weight?.weight_kg), ` кг × ${r.best_weight?.reps}`),
+      tile(r.best_e1rm, "Расчётный максимум", dec(r.best_e1rm?.value), " кг"),
+      tile(r.best_volume, "Объём за тренировку", fmtInt(r.best_volume?.kg), " кг"),
+      tile(r.best_reps, "Лучший подход", r.best_reps?.reps, " повт.")],
+    reps: () => [tile(r.best_reps, "Лучший подход", r.best_reps?.reps, " повт."),
+      tile(r.best_total_reps, "Повторов за тренировку", r.best_total_reps?.reps, " повт.")],
+    time: () => [tile(r.best_seconds, "Самое долгое", ...excTime(r.best_seconds?.seconds))],
+    distance: () => [tile(r.best_distance, "Дистанция за тренировку", dec(r.best_distance?.km), " км"),
+      tile(r.best_minutes, "Время за тренировку", dec(r.best_minutes?.minutes), " мин")],
+  }[measure]().join("");
+  return `${tiles ? `<div class="exc-tiles">${tiles}</div>` : ""}
+    <p class="muted small exc-count">${r.sessions} ${plural(r.sessions, "тренировка", "тренировки", "тренировок")}${r.last_date ? ` · последняя ${esc(shortDate(r.last_date))}` : ""}</p>`;
+}
+
+// A hold: «1:30» with no unit from a minute on, «45 с» below.
+const excTime = (s) => (s >= 60 ? [clock(s * 1000), ""] : [r0(s), " с"]);
+
+function excGuideHtml(g) {
+  if (!g) return "";
+  return `<h3 class="sub">Техника</h3>
+    <div class="card wk-steps exc-guide">
+      ${g.muscles ? `<p class="small exc-muscles"><span class="muted">Работают:</span> ${esc(g.muscles)}</p>` : ""}
+      <ol>${g.steps.map((s) => `<li><span>${esc(s)}</span></li>`).join("")}</ol>
+      ${g.mistakes?.length ? `<b class="exc-mist-title">Частые ошибки</b>
+        <ul class="exc-mistakes">${g.mistakes.map((m) => `<li>${esc(m)}</li>`).join("")}</ul>` : ""}
+    </div>`;
+}
+
 async function stopProgram(btn) {
   if (!confirm("Остановить программу? Тренировки по ней останутся в дневнике.")) return;
   btn.disabled = true;
@@ -273,8 +330,14 @@ document.getElementById("app").addEventListener("click", (e) => {
   const ex = t.closest("[data-gex]");
   if (ex) {
     const found = state.gymEx?.list?.find((x) => x.id === Number(ex.dataset.gex));
-    if (found) openExerciseHistory(found.id, found.name, found.measure);
+    if (found) openExerciseCard(found.id, found.name, found.measure);
   }
+});
+
+// The sheet is shared: app.js has its own listeners on it, this one answers only its own attributes.
+document.getElementById("sheet-body").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-ex-card]");
+  if (b) openExerciseCard(Number(b.dataset.exCard), b.dataset.exName, b.dataset.exMeasure);
 });
 
 document.getElementById("app").addEventListener("input", (e) => {

@@ -1312,11 +1312,15 @@ async function openExerciseHistory(id, name, measure) {
   }
   exHistory = { id, name, measure, list };
   const box = $("#ex-hist");
-  if (!box) return;
-  if (!list.length) { box.innerHTML = '<p class="muted small">Завершённых подходов пока нет.</p>'; return; }
+  if (box) box.innerHTML = exHistoryHtml(list, name, measure);
+}
+
+// An exercise's sessions from /api/exercises/{id}/history: the chart, then the sets, newest first.
+function exHistoryHtml(list, name, measure) {
+  if (!list.length) return '<p class="muted small">Завершённых подходов пока нет.</p>';
   const pts = list.map((h) => ({ label: shortDate(h.date), v: exValue(measure, h) })).filter((p) => p.v != null);
   const what = { weight_reps: "расчётный максимум на 1 повтор", reps: "лучший подход", time: "самое долгое удержание", distance: "минут за тренировку" }[measure];
-  box.innerHTML = `<p class="muted small" style="margin:0">${list.length} ${plural(list.length, "тренировка", "тренировки", "тренировок")} · график: ${what}</p>
+  return `<p class="muted small" style="margin:0">${list.length} ${plural(list.length, "тренировка", "тренировки", "тренировок")} · график: ${what}</p>
     ${lineChart(pts, (v) => exFmt(measure, v), name)}
     <div class="hist-list">${list.slice().reverse().map((h) => `<div class="hist-row"><span class="muted">${esc(shortDate(h.date))}</span><span>${esc(h.sets)}</span></div>`).join("")}</div>`;
 }
@@ -3827,6 +3831,7 @@ function openExerciseMenu(x) {
   menuWe = x;
   openSheet(`
     <div class="row between"><h2>${esc(x.exercise.name)}</h2><button class="ghost" data-close aria-label="Закрыть">${ICONS.close}</button></div>
+    <button class="block with-ico wk-sheet-btn" data-ex-card="${x.exercise.id}" data-ex-name="${esc(x.exercise.name)}" data-ex-measure="${x.exercise.measure}">${ICONS.bulb}Техника и рекорды</button>
     <label>Отдых: ${restLabel(x.rest_s)}</label>
     <div class="seg seg4">${REST_CHOICES.map((sec) => `<button data-rest-set="${sec}" class="${x.rest_s === sec ? "on" : ""}">${restLabel(sec)}</button>`).join("")}</div>
     <button class="block with-ico wk-sheet-btn" data-we-history>${ICONS.chart}История</button>

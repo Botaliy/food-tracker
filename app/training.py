@@ -520,6 +520,53 @@ def exercise_history(db: Session, user: User, e: Exercise) -> list[dict]:
     return [{"date": w.day.isoformat(), "workout_id": w.id, **session_stats(e.measure, sets)} for w, _, sets in rows]
 
 
+def records(measure: str, sessions) -> dict:
+    """Personal records over (date, sets) per finished workout. A record goes to the earliest date it was
+    reached: later sessions only take it by beating it. Keys with nothing to say are left out."""
+    sessions = sorted(sessions, key=lambda x: x[0])
+    out: dict = {"sessions": len(sessions), "last_date": sessions[-1][0].isoformat() if sessions else None}
+    best: dict[str, tuple] = {}  # key -> (comparable, payload)
+
+    def offer(key: str, rank, payload: dict) -> None:
+        if rank is not None and (key not in best or rank > best[key][0]):
+            best[key] = (rank, payload)
+
+    for day, sets in sessions:
+        d = day.isoformat()
+        sets = list(sets)
+        if measure == "weight_reps":
+            for s in sets:
+                w, r = _get(s, "weight_kg") or 0, _get(s, "reps") or 0
+                if w > 0 and r > 0:
+                    offer("best_weight", (w, r), {"weight_kg": w, "reps": r, "date": d})
+                one = e1rm(w, r)
+                offer("best_e1rm", one, {"value": one, "date": d})
+                if r > 0 and not w:  # a bodyweight set logged here: reps say something when no weight does
+                    offer("best_reps", r, {"reps": r, "date": d})
+            vol = round(sum((_get(s, "weight_kg") or 0) * (_get(s, "reps") or 0) for s in sets), 1)
+            offer("best_volume", vol or None, {"kg": vol, "date": d})
+        elif measure == "reps":
+            reps = [_get(s, "reps") for s in sets if _get(s, "reps")]
+            offer("best_reps", max(reps, default=None), {"reps": max(reps, default=0), "date": d})
+            offer("best_total_reps", sum(reps) or None, {"reps": sum(reps), "date": d})
+        elif measure == "time":
+            secs = [_get(s, "seconds") for s in sets if _get(s, "seconds")]
+            offer("best_seconds", max(secs, default=None), {"seconds": max(secs, default=0), "date": d})
+        else:
+            km = round(sum(_get(s, "distance_km") or 0 for s in sets), 2)
+            mins = round(sum(_get(s, "seconds") or 0 for s in sets) / 60, 1)
+            offer("best_distance", km or None, {"km": km, "date": d})
+            offer("best_minutes", mins or None, {"minutes": mins, "date": d})
+    if "best_weight" in best:
+        best.pop("best_reps", None)
+    return _compact({**out, **{k: v[1] for k, v in best.items()}})
+
+
+def exercise_records(db: Session, user: User, e: Exercise) -> dict:
+    """records() over every finished session of the exercise, not only the last HISTORY_SESSIONS."""
+    return records(e.measure, [(w.day, sets) for w, _, sets in _sessions(db, user.id, [e.id])])
+
+
 def week_start(d: date) -> date:
     return d - timedelta(days=d.weekday())
 

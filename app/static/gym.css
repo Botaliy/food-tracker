@@ -88,3 +88,20 @@ button.gym-go { min-height: 56px; font-size: 18px; border-radius: 16px; }
 button.ex-row.gym-ex { display: flex; align-items: center; gap: 8px; min-height: 56px; }
 .gym-ex .grow > * { display: block; }
 .gym-ex .ic { width: 18px; height: 18px; }
+
+/* an exercise's card (a sheet): records as compact tiles, how to do it, the history */
+.exc-meta { margin: -4px 0 4px; }
+.exc-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+.exc-tiles .skeleton { margin-top: 0; height: 84px; }
+.gym-tile.exc-tile { padding: 12px 14px 10px; }
+.exc-tile b { font-size: 30px; letter-spacing: -1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.exc-tile b small { font-size: 14px; font-weight: 650; letter-spacing: 0; color: var(--muted); }
+.exc-tile span { margin-top: 4px; }
+.exc-tile em { display: block; margin-top: 2px; font-size: 12px; font-style: normal; color: var(--accent-ink); }
+.exc-count { margin: 8px 4px 0; }
+.exc-none { margin: 8px 4px; }
+.exc-muscles { margin: 0 0 4px; }
+.exc-mist-title { display: block; margin-top: 12px; }
+.exc-guide ul.exc-mistakes { margin: 4px 0 0; padding: 0; list-style: none; }
+.exc-guide .exc-mistakes li { counter-increment: none; font-size: 14px; color: var(--text); }
+.exc-guide .exc-mistakes li::before { content: ""; width: 6px; height: 6px; margin: 7px 9px 0; background: var(--over); }
