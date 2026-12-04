@@ -109,6 +109,12 @@ def training_summary(user: User = Depends(auth.current_user), db: Session = Depe
     return tr.training_summary(db, user)
 
 
+@router.get("/training/stats")
+def training_stats(user: User = Depends(auth.current_user), db: Session = Depends(get_db)):
+    """The «Статистика» sub-tab: 12 weeks, the days with a workout, sets per muscle, fresh records, totals."""
+    return tr.stats(db, user)
+
+
 # ---------- body measurements ----------
 
 MEASUREMENT_DAYS_BACK = 365

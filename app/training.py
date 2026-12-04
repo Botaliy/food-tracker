@@ -713,6 +713,107 @@ def training_summary(db: Session, user: User) -> dict:
     return {"weeks": [{"start": d.isoformat(), **v} for d, v in weeks.items()], "exercises": exercises[:SUMMARY_EXERCISES]}
 
 
+# ---------- the «Статистика» sub-tab: weeks, days, muscles, fresh records, totals ----------
+
+STATS_WEEKS = 12
+MUSCLE_DAYS = 28
+RECORD_DAYS = 30
+STATS_RECORDS = 10
+# What a fresh record is judged by, per measure: (kind, session_stats key), the first one the exercise has.
+RECORD_KINDS = {"weight_reps": (("e1rm", "e1rm"), ("weight", "best_weight_kg"), ("reps", "best_reps")),
+                "reps": (("reps", "best_reps"),), "time": (("seconds", "max_seconds"),),
+                "distance": (("distance_km", "distance_km"), ("minutes", "minutes"))}
+
+
+def _volume(sets) -> float:
+    return sum((_get(s, "weight_kg") or 0) * (_get(s, "reps") or 0) for s in sets)
+
+
+def streak_weeks(weeks_done, this_week: date) -> int:
+    """Weeks in a row with a workout, back from this one; from the last one while this one has none yet."""
+    done = set(weeks_done)
+    w = this_week if this_week in done else this_week - timedelta(weeks=1)
+    n = 0
+    while w in done:
+        n, w = n + 1, w - timedelta(weeks=1)
+    return n
+
+
+def fresh_record(measure: str, sessions, since: date) -> dict | None:
+    """The latest session on or after since whose main number beat every earlier session's; the first
+    session of an exercise is no record. sessions: (date, sets), any order."""
+    seq = [(day, session_stats(measure, sets)) for day, sets in sorted(sessions, key=lambda x: x[0])]
+    kind, key = next(((k, f) for k, f in RECORD_KINDS[measure] if any(f in s for _, s in seq)), (None, None))
+    best = out = None
+    for day, s in seq:
+        v = s.get(key) if key else None
+        if v is None:
+            continue
+        if best is not None and v > best and day >= since:
+            out = {"kind": kind, "value": v, **({"reps": s.get("best_reps")} if kind == "weight" else {}),
+                   "date": day.isoformat(), "previous": best}
+        best = v if best is None else max(best, v)
+    return out
+
+
+def muscle_sets(today: date, rows) -> list[dict]:
+    """Sets per muscle group in the last MUSCLE_DAYS and the MUSCLE_DAYS before; rows: (date, muscle, sets)."""
+    cur = today - timedelta(days=MUSCLE_DAYS - 1)
+    prev = cur - timedelta(days=MUSCLE_DAYS)
+    out = {m: [0, 0] for m in exercise_catalog.MUSCLES}
+    for day, muscle, n in rows:
+        if prev <= day <= today and muscle in out:
+            out[muscle][0 if day >= cur else 1] += n
+    return [{"muscle": m, "sets": a, "prev_sets": b} for m, (a, b) in out.items() if a or b]
+
+
+def training_stats(today: date, workouts, sessions) -> dict:
+    """workouts: (date, minutes) per finished workout, sets or not; sessions: (date, exercise, sets) per
+    finished workout and exercise, oldest first (as _sessions gives them)."""
+    first = week_start(today) - timedelta(weeks=STATS_WEEKS - 1)
+    weeks = {first + timedelta(weeks=i): {"workouts": 0, "minutes": 0, "sets": 0, "volume_kg": 0.0} for i in range(STATS_WEEKS)}
+    days: dict[date, dict] = {}
+    for day, minutes in workouts:
+        if first <= day <= today:
+            weeks[week_start(day)]["workouts"] += 1
+            weeks[week_start(day)]["minutes"] += minutes or 0
+            d = days.setdefault(day, {"workouts": 0, "minutes": 0})
+            d["workouts"] += 1
+            d["minutes"] += minutes or 0
+    by_ex: dict[int, list] = {}
+    for day, e, sets in sessions:
+        if first <= day <= today:
+            weeks[week_start(day)]["sets"] += len(sets)
+            weeks[week_start(day)]["volume_kg"] += _volume(sets)
+        by_ex.setdefault(_get(e, "id"), []).append((day, e, sets))
+    since = today - timedelta(days=RECORD_DAYS - 1)
+    fresh = []
+    for rows in by_ex.values():
+        e = rows[0][1]
+        if rows[-1][0] < since:
+            continue
+        r = fresh_record(_get(e, "measure"), [(day, sets) for day, _, sets in rows], since)
+        if r:
+            fresh.append({"exercise": {"id": _get(e, "id"), "name": _get(e, "name"), "measure": _get(e, "measure")}, **r})
+    fresh.sort(key=lambda x: x["date"], reverse=True)
+    return {
+        "weeks": [{"start": d.isoformat(), **v, "volume_kg": round(v["volume_kg"], 1)} for d, v in weeks.items()],
+        "calendar": [{"date": d.isoformat(), **v} for d, v in sorted(days.items())],
+        "muscles": muscle_sets(today, [(day, _get(e, "muscle"), len(sets)) for day, e, sets in sessions]),
+        "records": fresh[:STATS_RECORDS],
+        "totals": {"workouts": len(workouts), "minutes": sum(m or 0 for _, m in workouts),
+                   "volume_kg": round(sum(_volume(sets) for _, _, sets in sessions), 1),
+                   "streak_weeks": streak_weeks({week_start(d) for d, _ in workouts if d <= today}, week_start(today))},
+    }
+
+
+def stats(db: Session, user: User) -> dict:
+    workouts = db.execute(select(Workout.day, Workout.minutes)
+                          .where(Workout.user_id == user.id, Workout.in_progress.is_(False))).all()
+    return training_stats(diary.today(user), [tuple(r) for r in workouts],
+                          [(w.day, e, sets) for w, e, sets in _sessions(db, user.id)])
+
+
 # ---------- body measurements ----------
 
 MEASUREMENTS = {"waist": "Талия", "chest": "Грудь", "hips": "Бёдра", "biceps": "Бицепс", "thigh": "Бедро", "neck": "Шея"}

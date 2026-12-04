@@ -76,6 +76,50 @@ button.gym-go { min-height: 56px; font-size: 18px; border-radius: 16px; }
 .gym-tile span { display: block; margin-top: 6px; font-size: 13px; font-weight: 600; color: var(--muted); }
 .gym-tile.hot b { color: var(--accent); }
 
+/* «Сегодня»: the week's volume and the latest record, a number with its unit small */
+.gst-tile b { font-size: 34px; letter-spacing: -1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gst-tile b small, .gst-tiles .gym-tile b small { font-size: 14px; font-weight: 650; letter-spacing: 0; margin-left: 3px; color: var(--muted); }
+.gst-tile em { display: block; margin-top: 2px; font-size: 12px; font-style: normal; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+button.gst-tile-rec { display: block; width: 100%; min-height: 44px; text-align: left; color: var(--text); font: inherit; }
+.gst-tile-rec b { color: var(--accent); }
+
+/* «Статистика»: three compact tiles, the calendar, the weeks, the muscles, fresh records */
+.gst-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.gst-tiles .gym-tile { padding: 12px 10px 10px; }
+.gst-tiles .gym-tile b { font-size: 30px; letter-spacing: -1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gst-tiles .gym-tile b small { font-size: 13px; margin-left: 2px; }
+.gst-tiles .gym-tile span { font-size: 12px; line-height: 1.25; }
+.gst-cap { margin: 8px 2px 0; }
+.gst-cal-card { padding: 12px 12px 10px; }
+.gst-cal { display: grid; grid-template-columns: 18px repeat(12, minmax(0, 1fr)); gap: 3px; align-items: center; }
+.gst-m { font-size: 10px; color: var(--muted); white-space: nowrap; overflow: visible; height: 14px; line-height: 14px; }
+.gst-wd { font-size: 10px; color: var(--muted); line-height: 1; }
+.gst-d { display: block; aspect-ratio: 1; border-radius: 4px; background: var(--track); }
+.gst-d.lo { background: color-mix(in srgb, var(--accent) 50%, var(--track)); }
+.gst-d.hi { background: var(--accent); }
+.gst-d.today { outline: 2px solid var(--text); outline-offset: 1px; }
+.gst-d.later { background: transparent; border: 1px dashed var(--line); }
+.gst-seg { grid-template-columns: 1fr 1fr; margin-bottom: 4px; }
+.gst-seg button { min-height: 44px; }
+.gst-mrow { display: grid; grid-template-columns: 72px 1fr 28px 30px; align-items: center; gap: 8px; min-height: 32px; }
+.gst-mname { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gst-bar { height: 10px; border-radius: 99px; background: var(--track); overflow: hidden; }
+.gst-bar i { display: block; height: 100%; border-radius: 99px; background: var(--accent); }
+.gst-mrow b { text-align: right; font-size: 15px; }
+.gst-mdelta { text-align: right; }
+.gst-recs { padding: 4px 14px; }
+button.gst-rec {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 56px; padding: 8px 0; text-align: left;
+  background: transparent; border: none; border-top: 1px solid var(--line); border-radius: 0; color: var(--text);
+}
+button.gst-rec:first-child { border-top: none; }
+.gst-rec .grow { min-width: 0; }
+.gst-rec .grow > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gst-rec-val { flex: none; text-align: right; }
+.gst-rec-val > * { display: block; }
+.gst-rec-val b { color: var(--accent); font-size: 17px; white-space: nowrap; }
+.gst-rec-val small { font-size: 12px; font-weight: 600; color: var(--muted); }
+
 .gym-sub { display: flex; align-items: center; justify-content: space-between; }
 .gym-sub h3.sub { margin-right: 0; }
 .gym-sub .link { margin-top: 10px; }

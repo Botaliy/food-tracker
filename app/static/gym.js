@@ -86,9 +86,9 @@ async function loadTraining() {
   state.view = "training";
   if (location.hash !== "#training" || (outside && history.state?.gymDepth)) history.replaceState(null, "", "#training");
   // Each block lives through its own request failing.
-  const [cur, prog, last, sum, meas] = await Promise.allSettled([api("/api/workouts/current"), api("/api/program"),
-    api("/api/workouts/last?limit=10"), api("/api/training/summary"), api("/api/measurements")]);
-  if ([cur, prog, last, sum, meas].some((r) => r.status === "rejected" && r.reason.status === 401)) return renderAuth();
+  const [cur, prog, last, sum, meas, st] = await Promise.allSettled([api("/api/workouts/current"), api("/api/program"),
+    api("/api/workouts/last?limit=10"), api("/api/training/summary"), api("/api/measurements"), api("/api/training/stats")]);
+  if ([cur, prog, last, sum, meas, st].some((r) => r.status === "rejected" && r.reason.status === 401)) return renderAuth();
   if (state.view !== "training") return;
   if (cur.status === "fulfilled") {
     if (cur.value) wkAdopt(cur.value);
@@ -97,14 +97,16 @@ async function loadTraining() {
   wkProg = prog.status === "fulfilled" && prog.value ? { program: prog.value, day: prog.value.next_day_id } : null;
   state.training = sum.status === "fulfilled" ? sum.value : null;
   if (meas.status === "fulfilled") state.measures = meas.value;
-  state.trainingTab = { cur, prog, last, sum, meas };
+  state.gymStats = st.status === "fulfilled" ? st.value : null;
+  state.trainingTab = { cur, prog, last, sum, meas, st };
   if (gymEdShown()) return; // a refresh under the editor: what is typed stays
   renderTraining();
 }
 
 function renderTraining() {
-  const { cur, prog, last, sum, meas } = state.trainingTab;
+  const { cur, prog, last, sum, meas, st } = state.trainingTab;
   const list = last.status === "fulfilled" ? last.value : [];
+  const stats = st?.status === "fulfilled" ? state.gymStats : null;
   const total = state.training?.weeks?.reduce((a, w) => a + w.workouts, 0) || 0;
   const w = cur.status === "fulfilled" ? cur.value : currentWorkoutInfo();
   const tab = state.gymTab;
@@ -120,21 +122,22 @@ function renderTraining() {
       <div id="gex-list">${gymExHtml()}</div>`;
   } else if (tab === "stats") {
     const measHas = meas.status === "fulfilled" && meas.value?.kinds?.some((k) => k.last);
-    const empty = sum.status === "fulfilled" && !total && last.status === "fulfilled" && !list.length && meas.status === "fulfilled" && !measHas;
-    body = `${gymTop("Статистика", "за 8 недель")}
+    const none = stats ? !stats.totals.workouts : sum.status === "fulfilled" && !total;
+    const empty = none && last.status === "fulfilled" && !list.length && meas.status === "fulfilled" && !measHas;
+    body = `${gymTop("Статистика", "за 12 недель")}
       ${empty ? `<div class="empty"><div class="empty-ico">${ICONS.chart}</div><b>Пока пусто</b>
         <p>Заверши первую тренировку — здесь появятся тренировки по неделям и рост в упражнениях.</p></div>` : ""}
-      ${sum.status === "rejected" ? `<h3 class="sub">Прогресс</h3>${gymFailed(sum)}` : trainingCard(state.training)}
+      ${stats ? (stats.totals.workouts ? gstHtml(stats) : "") : st ? `<h3 class="sub">Тренировки</h3>${gymFailed(st)}` : ""}
+      ${sum.status === "rejected" ? `<h3 class="sub">Рост в упражнениях</h3>${gymFailed(sum)}` : stats ? gstGrowth(state.training) : trainingCard(state.training)}
       ${meas.status === "rejected" ? `<h3 class="sub">Замеры</h3>${gymFailed(meas)}` : measuresCard(state.measures)}
       ${last.status === "rejected" ? `<h3 class="sub">Последние тренировки</h3>${gymFailed(last)}`
         : list.length ? `<h3 class="sub">Последние тренировки</h3>${gymRecent(list)}` : ""}`;
   } else {
     // Nothing yet: how it works instead of empty blocks. Only when every answer says so.
     const fresh = prog.status === "fulfilled" && !prog.value && last.status === "fulfilled" && !list.length && sum.status === "fulfilled" && !total;
-    const weekNow = state.training?.weeks?.at(-1)?.workouts || 0;
     body = `${gymTop("Сегодня", new Date().toLocaleDateString("ru-RU", { weekday: "long", day: "numeric", month: "long" }))}
       ${w ? workoutBanner(w) : ""}
-      ${gymWeek(list, w)}
+      ${gymWeek(stats ? stats.calendar.map((c) => c.date) : list.map((x) => x.day), w)}
       ${fresh ? `<div class="card wk-steps"><b>Как это устроено</b><ol>
         <li>Составь программу с коучем или начни пустую тренировку</li>
         <li>Отмечай подходы: секундомер и отдых считаются сами</li>
@@ -144,9 +147,7 @@ function renderTraining() {
         <button class="with-ico" data-wk-new>${ICONS.plus}<span>Пустая тренировка</span></button>
         <button class="with-ico" data-wk-coach-today>${ICONS.chat}<span>Тренировка на сегодня от коуча</span></button>
       </div>
-      ${sum.status === "fulfilled" && !fresh ? `<div class="gym-tiles">
-        <div class="card gym-tile ${weekNow ? "hot" : ""}"><b>${weekNow}</b><span>На этой неделе</span></div>
-        <div class="card gym-tile"><b>${total}</b><span>За 8 недель</span></div></div>` : ""}
+      ${stats && !fresh ? gstTodayTiles(stats) : ""}
       ${last.status === "rejected" ? `<h3 class="sub">Последние тренировки</h3>${gymFailed(last)}`
         : list.length ? `<div class="gym-sub"><h3 class="sub">Последние тренировки</h3>${list.length > 3 ? '<button class="link" data-gtab-go="stats">Все</button>' : ""}</div>${gymRecent(list.slice(0, 3))}` : ""}`;
   }
@@ -159,10 +160,11 @@ function renderTraining() {
 }
 
 // Monday to Sunday of this week: a filled circle on a day with a workout, a ring around today.
-function gymWeek(list, going) {
+// dates: the days with a finished workout (the stats' calendar, or the recent list without it).
+function gymWeek(dates, going) {
   const now = new Date(), today = isoDate(now);
   const mon = new Date(now.getFullYear(), now.getMonth(), now.getDate() - ((now.getDay() + 6) % 7));
-  const done = new Set(list.map((x) => x.day));
+  const done = new Set(dates);
   if (going?.day) done.add(going.day);
   else if (going) done.add(today);
   const names = ["пн", "вт", "ср", "чт", "пт", "сб", "вс"];
@@ -180,6 +182,146 @@ function showPickedDay() {
   if (!on) return;
   const over = on.getBoundingClientRect().right - row.getBoundingClientRect().right;
   if (over > 0) row.scrollLeft += over + 4;
+}
+
+// ---- «Статистика» (and two tiles of «Сегодня») from /api/training/stats ----
+
+const GST_MODES = [["workouts", "Тренировки"], ["volume", "Объём"]];
+const gstOne = (n) => n.toLocaleString("ru-RU", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+// A tonnage: tonnes with one decimal from 1000 kg, kilograms below; [number, unit].
+const gstKg = (kg) => (kg >= 1000 ? [gstOne(Math.round(kg / 100) / 10), "т"] : [fmtInt(kg), "кг"]);
+const gstSum = (weeks, key) => weeks.slice(-4).reduce((a, w) => a + w[key], 0);
+const gstDelta = (d) => (d > 0 ? `+${d}` : d < 0 ? `−${-d}` : "±0");
+const gstExAttrs = (e) => `data-gst-ex="${e.id}" data-gst-name="${esc(e.name)}" data-gst-measure="${esc(e.measure)}"`;
+
+// A fresh record in words: { big, unit, what } for the value, prev for the one it beat.
+function gstRec(r) {
+  const v = r.value, p = r.previous;
+  switch (r.kind) {
+    case "e1rm": return { big: dec(v), unit: "кг", what: "расчётный максимум", prev: `${dec(p)} кг` };
+    case "weight": return { big: dec(v), unit: `кг × ${r.reps}`, what: "лучший вес", prev: `${dec(p)} кг` };
+    case "reps": return { big: r0(v), unit: "повт.", what: "лучший подход", prev: `${r0(p)} повт.` };
+    case "seconds": { const [b, u] = excTime(v); return { big: b, unit: u.trim(), what: "самое долгое", prev: exFmt("time", p) }; }
+    case "distance_km": return { big: dec(v), unit: "км", what: "дистанция", prev: `${dec(p)} км` };
+    default: return { big: dec(v), unit: "мин", what: "время", prev: `${dec(p)} мин` };
+  }
+}
+
+function gstHtml(s) {
+  const [kg, kgUnit] = gstKg(gstSum(s.weeks, "volume_kg"));
+  const n4 = gstSum(s.weeks, "workouts"), streak = s.totals.streak_weeks;
+  const mode = state.gymStatMode || "workouts";
+  return `<div class="gst-tiles">
+      <div class="card gym-tile ${n4 ? "hot" : ""}"><b>${n4}</b><span>Тренировок за 4 недели</span></div>
+      <div class="card gym-tile"><b>${kg}<small>${kgUnit}</small></b><span>Тоннаж за 4 недели</span></div>
+      <div class="card gym-tile ${streak ? "hot" : ""}"><b>${streak}</b><span>${plural(streak, "Неделя", "Недели", "Недель")} подряд</span></div>
+    </div>
+    <h3 class="sub">Календарь</h3>${gstCalendar(s)}
+    <h3 class="sub">По неделям</h3>
+    <div class="card gst-weeks">
+      <div class="seg gst-seg">${GST_MODES.map(([m, l]) => `<button data-gst-mode="${m}" class="${m === mode ? "on" : ""}" aria-pressed="${m === mode}">${l}</button>`).join("")}</div>
+      <div id="gst-chart">${gstWeeksChart(s.weeks, mode)}</div>
+    </div>
+    ${gstMuscles(s.muscles)}
+    <h3 class="sub">Новые рекорды</h3>
+    ${s.records.length ? `<div class="card gst-recs">${s.records.map((r) => { const x = gstRec(r); return `<button class="gst-rec" ${gstExAttrs(r.exercise)}>
+      <span class="grow"><b>${esc(r.exercise.name)}</b><span class="small muted">${x.what} · было ${esc(x.prev)}</span></span>
+      <span class="gst-rec-val"><b>${esc(String(x.big))}${x.unit ? `<small> ${esc(x.unit)}</small>` : ""}</b><span class="small muted">${esc(shortDate(r.date))}</span></span></button>`; }).join("")}</div>`
+      : '<p class="muted small gym-note">За последние 30 дней рекордов не было</p>'}`;
+}
+
+// 12 weeks as columns (Monday on top), a day with a workout filled: brighter from 45 minutes or two workouts.
+function gstCalendar(s) {
+  const byDay = new Map(s.calendar.map((c) => [c.date, c]));
+  const today = isoDate(new Date()), names = ["пн", "", "ср", "", "пт", "", "вс"];
+  const starts = s.weeks.map((w) => new Date(`${w.start}T12:00`));
+  const day = (i, r) => isoDate(new Date(starts[i].getFullYear(), starts[i].getMonth(), starts[i].getDate() + r));
+  // A month's name over the week its 1st falls in; over the first week too, unless the next one has a name.
+  const firstOf = starts.map((_, i) => [0, 1, 2, 3, 4, 5, 6].map((r) => day(i, r)).find((d) => d.endsWith("-01")));
+  const month = (iso) => new Date(`${iso}T12:00`).toLocaleDateString("ru-RU", { month: "short" }).replace(".", "");
+  const heads = starts.map((_, i) => {
+    const m = firstOf[i] ? month(firstOf[i]) : i === 0 && !firstOf[1] ? month(day(0, 0)) : "";
+    return `<span class="gst-m">${m}</span>`;
+  }).join("");
+  let cells = "";
+  for (let r = 0; r < 7; r++) {
+    cells += `<span class="gst-wd">${names[r]}</span>`;
+    for (let i = 0; i < starts.length; i++) {
+      const d = day(i, r), c = byDay.get(d);
+      const cls = [c && (c.minutes >= 45 || c.workouts > 1 ? "hi" : "lo"), d === today && "today", d > today && "later"].filter(Boolean).join(" ");
+      cells += `<i class="gst-d ${cls}"></i>`;
+    }
+  }
+  const n = s.calendar.length;
+  return `<div class="card gst-cal-card">
+    <div class="gst-cal" role="img" aria-label="Календарь за 12 недель: ${n} ${plural(n, "день", "дня", "дней")} с тренировками"><span></span>${heads}${cells}</div>
+    <p class="muted small gst-cap">${n} ${plural(n, "день", "дня", "дней")} с тренировками за 12 недель</p></div>`;
+}
+
+// Bars over 12 weeks: workouts, or the volume in tonnes; the value over each bar, no axis.
+function gstWeeksChart(weeks, mode) {
+  const vol = mode === "volume";
+  const val = (w) => (vol ? w.volume_kg / 1000 : w.workouts);
+  const label = (v) => (vol ? gstOne(Math.max(0.1, Math.round(v * 10) / 10)).replace(/,0$/, "") : String(v));
+  const W = 320, H = 116, top = 14, bottom = 18, n = weeks.length, base = H - bottom;
+  const max = Math.max(vol ? 1 : 3, ...weeks.map(val));
+  const slot = W / n, bw = Math.min(18, slot - 6);
+  const bars = weeks.map((w, i) => {
+    const v = val(w), x = i * slot + (slot - bw) / 2, h = v ? Math.max(3, (base - top) * (v / max)) : 0;
+    return `<g class="b">${h ? `<rect x="${x}" y="${base - h}" width="${bw}" height="${h}" rx="${Math.min(4, h / 2)}"><title>${esc(shortDate(w.start))}: ${w.workouts} ${plural(w.workouts, "тренировка", "тренировки", "тренировок")} · ${w.minutes} мин · ${fmtInt(w.volume_kg)} кг</title></rect>
+      <text x="${x + bw / 2}" y="${base - h - 3}" text-anchor="middle">${label(v)}</text>` : ""}</g>`;
+  }).join("");
+  const tick = (i, anchor) => `<text x="${anchor === "start" ? i * slot : (i + 1) * slot}" y="${H - 4}" text-anchor="${anchor}">${esc(shortDate(weeks[i].start))}</text>`;
+  return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${vol ? "Объём по неделям, в тоннах" : "Тренировок в неделю"}">
+    <line class="base" x1="0" x2="${W}" y1="${base}" y2="${base}"/>${bars}${tick(0, "start")}${tick(n - 1, "end")}</svg>
+    <p class="muted small gst-cap">${vol ? "Объём в неделю, тонн: вес × повторы" : "Тренировок в неделю"}</p>`;
+}
+
+function gstMuscles(list) {
+  if (!list.length) return "";
+  const max = Math.max(...list.map((m) => m.sets), 1);
+  return `<h3 class="sub">Подходы по мышцам за 4 недели</h3>
+    <div class="card gst-mus">${list.map((m) => `<div class="gst-mrow">
+      <span class="gst-mname">${esc(m.muscle)}</span>
+      <span class="gst-bar"><i style="width:${(m.sets / max) * 100}%"></i></span>
+      <b>${m.sets}</b><span class="small muted gst-mdelta" title="к прошлым 4 неделям">${gstDelta(m.sets - m.prev_sets)}</span></div>`).join("")}
+    <p class="muted small gst-cap">Справа — изменение к 4 неделям до этого</p></div>`;
+}
+
+// Exercises done twice or more in 90 days (/api/training/summary), first and last value; tap opens the card.
+function gstGrowth(t) {
+  if (!t?.exercises?.length) return "";
+  return `<h3 class="sub">Рост в упражнениях</h3>
+    <div class="card"><div class="ex-progress">${t.exercises.map((e) => `<button class="ex-prog" ${gstExAttrs(e)}>
+      <span class="grow">${esc(e.name)}</span>
+      <span class="ex-prog-val ${trendCls(e.first, e.last)}">${e.first === e.last ? exFmt(e.measure, e.last) : `${exFmt(e.measure, e.first).replace(/ \S+$/, "")} → ${exFmt(e.measure, e.last)}`}</span>
+      <span class="muted">${ICONS.right}</span></button>`).join("")}</div>
+    <p class="muted small gst-cap">За 90 дней, у силовых — расчётный максимум на 1 повтор.</p></div>`;
+}
+
+// «Сегодня»: this week's volume against the last one, and the latest record.
+function gstTodayTiles(s) {
+  const [now, before] = [s.weeks.at(-1), s.weeks.at(-2)];
+  let first;
+  if (now.volume_kg > 0) {
+    const [kg, unit] = gstKg(now.volume_kg);
+    const pct = before?.volume_kg > 0 ? Math.round((now.volume_kg / before.volume_kg - 1) * 100) : null;
+    first = `<div class="card gym-tile gst-tile hot"><b>${kg}<small>${unit}</small></b><span>Объём за неделю</span>
+      ${pct != null ? `<em>${gstDelta(pct)} % к прошлой</em>` : ""}</div>`;
+  } else {
+    first = `<div class="card gym-tile gst-tile ${now.workouts ? "hot" : ""}"><b>${now.workouts}</b><span>Тренировок за неделю</span></div>`;
+  }
+  const r = s.records[0];
+  let second;
+  if (r) {
+    const x = gstRec(r);
+    second = `<button class="card gym-tile gst-tile gst-tile-rec" ${gstExAttrs(r.exercise)}><b>${esc(String(x.big))}${x.unit ? `<small>${esc(x.unit)}</small>` : ""}</b>
+      <span>Последний рекорд</span><em>${esc(r.exercise.name)} · ${esc(shortDate(r.date))}</em></button>`;
+  } else {
+    const n = s.totals.streak_weeks;
+    second = `<div class="card gym-tile gst-tile ${n ? "hot" : ""}"><b>${n}</b><span>${plural(n, "Неделя", "Недели", "Недель")} подряд</span></div>`;
+  }
+  return `<div class="gym-tiles">${first}${second}</div>`;
 }
 
 function gymSwitch(tab) {
@@ -782,6 +924,16 @@ document.getElementById("app").addEventListener("click", (e) => {
   if (t.closest("[data-gym-exit]")) { state.day = isoDate(new Date()); leaveScreenHash(); return loadDay(); }
   const go = t.closest("[data-gtab-go]");
   if (go) return gymSwitch(go.dataset.gtabGo);
+  const gex = t.closest("[data-gst-ex]");
+  if (gex) return openExerciseCard(Number(gex.dataset.gstEx), gex.dataset.gstName, gex.dataset.gstMeasure);
+  const gmode = t.closest("[data-gst-mode]");
+  if (gmode) {
+    state.gymStatMode = gmode.dataset.gstMode;
+    for (const b of document.querySelectorAll("[data-gst-mode]")) { b.classList.toggle("on", b === gmode); b.setAttribute("aria-pressed", b === gmode); }
+    const box = $("#gst-chart");
+    if (box && state.gymStats) box.innerHTML = gstWeeksChart(state.gymStats.weeks, state.gymStatMode);
+    return;
+  }
   if (t.closest("[data-wk-new]")) return startWorkout({}, t.closest("button"));
   if (t.closest("[data-wk-coach-today]")) return openCoachWith("Дай тренировку на сегодня", true);
   const pday = t.closest("[data-wk-day]");
