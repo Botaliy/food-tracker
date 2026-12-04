@@ -2808,6 +2808,7 @@ const coachTop = (subtitle, buttons = "") => (state.coachGym ? gymCoachTop(subti
 
 async function loadCoach(gym = !!state.coachGym && ["coach", "profile"].includes(state.view)) {
   state.coachGym = gym;
+  coachTopic = null;
   leaveScreenHash();
   showTabs("coach");
   showSkeleton("coach");
@@ -2906,6 +2907,9 @@ function renderCoach(pending = coachSending?.pending || null) {
 
 // The message on its way: «стоп» aborts the wait and tells the server to keep nothing of it.
 let coachSending = null; // { rid, ctl, pending: { text, image, reply } }
+// What the button that opened the chat asked about (program | analysis): it goes with the next message
+// and keeps the talk on the heavy model. Typing in the chat by itself sends none.
+let coachTopic = null;
 
 // The answer as it is being written; dots until its first words.
 const liveBubble = (text) => text
@@ -2975,11 +2979,13 @@ async function sendCoach(text) {
   const image = coachImage;
   if ((!text && !image) || coachSending) return;
   coachImage = null; // the composer is cleared while the message is on its way; restored if it fails
+  const topic = coachTopic;
+  coachTopic = null;
   const mine = coachSending = { rid: crypto.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`,
     ctl: new AbortController(), pending: { text, image: !!image, reply: "" } };
   renderCoach();
   try {
-    const r = await coachStream(image ? { text, image: image.data, rid: mine.rid } : { text, rid: mine.rid }, mine.ctl.signal,
+    const r = await coachStream({ text, rid: mine.rid, ...(image && { image: image.data }), ...(topic && { topic }) }, mine.ctl.signal,
       (reply) => { mine.pending.reply = reply; showCoachPiece(reply); }).finally(() => { coachSending = null; });
     if (image) URL.revokeObjectURL(image.url);
     state.coach.messages.push(...r.messages);
@@ -2989,6 +2995,7 @@ async function sendCoach(text) {
     if (state.view === "coach") renderCoach();
   } catch (err) {
     if (image && !coachImage) coachImage = image;
+    coachTopic ??= topic; // the text goes back into the field, and so does what it was about
     const stopped = err.status === -1 || err.status === 409;
     if (state.view !== "coach") return stopped ? undefined : toast(err.message);
     renderCoach();
@@ -3859,11 +3866,12 @@ async function startWorkout(json, btn) {
 const upMark = (step, tail = "") => `<span class="wk-up">↑ +${dec(step)} кг${tail}</span>`;
 
 // To the coach from a sheet or the «Тренировки» tab: a question sent at once (a new program, a workout review), or text left to finish typing.
-async function openCoachWith(text, send) {
+async function openCoachWith(text, send, topic = null) {
   closeSheet();
   if (state.view !== "coach") state.coachBack = state.view === "workout" ? "workout" : null; // where «назад» leads from the mode's coach
   await loadCoach(["training", "workout"].includes(state.view) || (state.view === "coach" && !!state.coachGym));
   if (state.view !== "coach") return;
+  coachTopic = topic; // after loadCoach, which drops a topic left from an earlier visit
   if (send) return sendCoach(text);
   const ta = $("#coach-text");
   if (!ta || ta.disabled) return;
@@ -4111,8 +4119,8 @@ sheetBody.addEventListener("click", (e) => {
       .then((ok) => { if (ok) { closeSheet(); renderWorkout(); } });
   }
   if (t.closest("[data-we-history]") && menuWe) return openExerciseHistory(menuWe.exercise.id, menuWe.exercise.name, menuWe.exercise.measure);
-  if (t.closest("[data-wk-review]") && summaryShown) return openCoachWith(reviewText(summaryShown), true);
-  if (t.closest("[data-log-review]") && logShown) return openCoachWith(reviewText(logShown), true);
+  if (t.closest("[data-wk-review]") && summaryShown) return openCoachWith(reviewText(summaryShown), true, "analysis");
+  if (t.closest("[data-log-review]") && logShown) return openCoachWith(reviewText(logShown), true, "analysis");
   if (t.closest("[data-meas-save]")) return saveMeasures(t.closest("button"));
   if (t.closest("[data-meas-new]")) return openMeasureForm();
   if (t.closest("[data-set-save]")) return saveSetEdit(false);

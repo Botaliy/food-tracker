@@ -963,7 +963,7 @@ function gymPgClick(t) {
   const on = (sel) => t.closest(sel);
   if (on("[data-gpl-new]")) { gymPgNewSheet(); return true; }
   if (on("[data-gpl-hand]")) { gymEdOpen(null, "list"); return true; }
-  if (on("[data-gpl-coach]")) { openCoachWith("Хочу составить программу тренировок", true); return true; }
+  if (on("[data-gpl-coach]")) { openCoachWith("Хочу составить программу тренировок", true, "program"); return true; }
   const open = on("[data-gpl-open]");
   if (open) { gymPgOpen(Number(open.dataset.gplOpen)); return true; }
   if (on("[data-gpl-back]")) { gymPgUp(); return true; }
@@ -1036,7 +1036,7 @@ document.getElementById("app").addEventListener("click", (e) => {
   }
   if (t.closest("[data-wk-new]")) return startWorkout({}, t.closest("button"));
   if (t.closest("[data-wk-coach-today]")) return openCoachWith("Дай тренировку на сегодня", true);
-  if (t.closest("[data-gst-coach]")) return openCoachWith("Разбери мой прогресс в тренировках: что растёт, что стоит на месте и что поменять", true);
+  if (t.closest("[data-gst-coach]")) return openCoachWith("Разбери мой прогресс в тренировках: что растёт, что стоит на месте и что поменять", true, "analysis");
   const pday = t.closest("[data-wk-day]");
   if (pday && wkProg) {
     const left = $(".wk-days")?.scrollLeft || 0; // the row stays where it was scrolled
@@ -1047,8 +1047,8 @@ document.getElementById("app").addEventListener("click", (e) => {
   }
   const pgo = t.closest("[data-wk-day-start]");
   if (pgo) return startWorkout({ program_day_id: Number(pgo.dataset.wkDayStart) }, pgo);
-  if (t.closest("[data-wk-prog-new]")) return openCoachWith("Хочу составить программу тренировок", true);
-  if (t.closest("[data-wk-prog-edit]")) return openCoachWith("Хочу поменять программу: ", false);
+  if (t.closest("[data-wk-prog-new]")) return openCoachWith("Хочу составить программу тренировок", true, "program");
+  if (t.closest("[data-wk-prog-edit]")) return openCoachWith("Хочу поменять программу: ", false, "program");
   if (gymPgClick(t)) return;
   const rep = t.closest("[data-wk-repeat]");
   if (rep) return startWorkout({ repeat_of: Number(rep.dataset.wkRepeat) }, rep);
@@ -1069,12 +1069,12 @@ document.getElementById("app").addEventListener("click", (e) => {
 document.getElementById("sheet-body").addEventListener("click", (e) => {
   const t = e.target;
   const ask = t.closest("[data-exc-coach]"); // under an exercise's card
-  if (ask) return openCoachWith(`Разбери упражнение «${ask.dataset.excCoach}»: техника, мой прогресс и что поменять`, true);
+  if (ask) return openCoachWith(`Разбери упражнение «${ask.dataset.excCoach}»: техника, мой прогресс и что поменять`, true, "analysis");
   const b = t.closest("[data-ex-card]");
   if (b) return openExerciseCard(Number(b.dataset.exCard), b.dataset.exName, b.dataset.exMeasure);
   if (state.view !== "training") return;
   if (t.closest("[data-gpl-hand]")) { closeSheet(); return gymEdOpen(null, "list"); }
-  if (t.closest("[data-gpl-coach]")) return openCoachWith("Хочу составить программу тренировок", true);
+  if (t.closest("[data-gpl-coach]")) return openCoachWith("Хочу составить программу тренировок", true, "program");
   if (gymEdPending && t.closest("[data-ged-resume], [data-ged-fresh]")) {
     const { fresh, saved, from } = gymEdPending;
     gymEdPending = null;

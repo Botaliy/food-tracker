@@ -406,6 +406,9 @@ class ChatMessage(Base):
     actions: Mapped[str | None] = mapped_column(Text, nullable=True)
     # User only: a screenshot went with it. The image itself is never stored.
     has_image: Mapped[bool] = mapped_column(Boolean, default=False)
+    # User only: what the button the chat was opened from asked about, program | analysis (app.coach.TOPICS).
+    # Routes the talk to the heavy model; NULL for anything typed in the chat itself.
+    topic: Mapped[str | None] = mapped_column(String(16), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
 
 

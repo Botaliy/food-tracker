@@ -366,6 +366,7 @@ def context(db: Session, user: User, now: datetime | None = None) -> list[ChatMe
 HEAVY_TEXT = re.compile(r"программ|сплит|разбер|разбор|прогресс|плато|периодизац", re.IGNORECASE)
 HEAVY_TURNS = 3
 HEAVY_ACTIONS = {"save_program"}
+TOPICS = ("program", "analysis")  # sent by the buttons that open the chat for a program or an analysis
 
 
 def _action_types(m: ChatMessage | None) -> set[str]:
@@ -375,22 +376,24 @@ def _action_types(m: ChatMessage | None) -> set[str]:
         return set()
 
 
-def pick_model(past: list[ChatMessage], text: str) -> str:
+def pick_model(past: list[ChatMessage], text: str, topic: str | None = None) -> str:
     """The model for this message: coach_heavy_model while the talk is about a program or an
-    analysis (by the user's last words, or a program card in the coach's last answer), else coach_model."""
+    analysis (by the button it was opened from, the user's last words, or a program card in the
+    coach's last answer), else coach_model."""
     settings = get_settings()
-    users = [m.content for m in past if m.role == "user"][-(HEAVY_TURNS - 1):] + [text]
+    users = [(m.content, m.topic) for m in past if m.role == "user"][-(HEAVY_TURNS - 1):] + [(text, topic)]
     last_answer = next((m for m in reversed(past) if m.role == "assistant"), None)
-    heavy = any(HEAVY_TEXT.search(t) for t in users) or bool(HEAVY_ACTIONS & _action_types(last_answer))
+    heavy = (any(t or HEAVY_TEXT.search(c) for c, t in users)
+             or bool(HEAVY_ACTIONS & _action_types(last_answer)))
     return settings.coach_heavy_model if heavy else settings.coach_model
 
 
-def _request(db: Session, user: User, text: str, extra: dict | None, image: bytes | None) -> dict:
+def _request(db: Session, user: User, text: str, extra: dict | None, image: bytes | None, topic: str | None) -> dict:
     """The arguments of one call to the model. `extra` joins the snapshot: data the API layer computes
     (expenditure). `image`: a JPEG for this message only; later turns see just a note that there was one."""
     settings = get_settings()
     past = context(db, user)
-    model = pick_model(past, text)
+    model = pick_model(past, text, topic)
     messages = [{"role": m.role, "content": model_content(m)} for m in past]
     # The API wants the first message from the user.
     while messages and messages[0]["role"] != "user":
@@ -455,8 +458,8 @@ def _reply(response) -> CoachReply:
 
 
 def ask(db: Session, user: User, text: str, client: "anthropic.Anthropic | None" = None,
-        extra: dict | None = None, image: bytes | None = None) -> CoachReply:
-    kwargs = _request(db, user, text, extra, image)
+        extra: dict | None = None, image: bytes | None = None, topic: str | None = None) -> CoachReply:
+    kwargs = _request(db, user, text, extra, image, topic)
     import anthropic  # here, not at the top: the SDK takes seconds to import, and the server should listen first (app.main)
     client = client or _client()
     try:
@@ -478,12 +481,13 @@ class CoachStopped(Exception):
 
 
 def ask_stream(db: Session, user: User, text: str, client: "anthropic.Anthropic | None" = None,
-               extra: dict | None = None, image: bytes | None = None, stopped=lambda: False, meter: dict | None = None):
+               extra: dict | None = None, image: bytes | None = None, topic: str | None = None,
+               stopped=lambda: False, meter: dict | None = None):
     """As `ask`, but yields the reply's text piece by piece as the model writes it (and RESET when a
     fallback model takes over), then the CoachReply. `stopped()` is asked between pieces: once true
     the stream is closed, so the model stops writing and billing, and CoachStopped is raised.
     `meter["snapshot"]` returns what has been paid for so far, for a caller that closes this generator."""
-    kwargs = _request(db, user, text, extra, image)
+    kwargs = _request(db, user, text, extra, image, topic)
     import anthropic
     client = client or _client()
     try:

@@ -11,6 +11,7 @@ import threading
 import zipfile
 from time import monotonic
 from types import SimpleNamespace
+from typing import Literal
 from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -1658,6 +1659,7 @@ class CoachIn(BaseModel):
     text: str = Field("", max_length=coach.MAX_MESSAGE_CHARS)
     image: str | None = Field(None, max_length=MAX_COACH_IMAGE_CHARS)  # base64 or a data: URL
     rid: str | None = Field(None, min_length=8, max_length=64)  # the client's id of this request, to stop it by
+    topic: Literal[coach.TOPICS] | None = None  # the button the chat was opened from; picks the heavy model
 
 
 class CoachStopIn(BaseModel):
@@ -1727,13 +1729,14 @@ def _coach_prepare(body: CoachIn, user: User, db: Session) -> tuple[str, bytes |
     return text, image, {"expenditure": expenditure}
 
 
-def _coach_save(db: Session, user: User, text: str, image: bytes | None, reply: coach.CoachReply, rid: str | None) -> dict:
+def _coach_save(db: Session, user: User, text: str, image: bytes | None, reply: coach.CoachReply, rid: str | None,
+                topic: str | None = None) -> dict:
     """Write down the message and the answer, unless the user stopped it meanwhile (409)."""
     if _coach_stopped(user.id, rid):  # stopped while the model was answering: paid for, but not kept
         raise _coach_stop_error()
     actions = _proposals(db, user, reply.calls)
     answer_text = reply.text or (coach.NO_TEXT_REPLY if actions else NO_ACTION_REPLY)
-    mine = ChatMessage(user_id=user.id, role="user", content=text, has_image=image is not None)
+    mine = ChatMessage(user_id=user.id, role="user", content=text, has_image=image is not None, topic=topic)
     answer = ChatMessage(user_id=user.id, role="assistant", content=answer_text,
                          actions=json.dumps(actions, ensure_ascii=False) if actions else None)
     db.add_all([mine, answer])
@@ -1758,14 +1761,14 @@ def coach_say(body: CoachIn, user: User = Depends(auth.current_user), db: Sessio
     text, image, extra = _coach_prepare(body, user, db)
     model = get_settings().coach_model
     try:
-        reply = coach.ask(db, user, text, extra=extra, image=image)
+        reply = coach.ask(db, user, text, extra=extra, image=image, topic=body.topic)
     except coach.CoachErrorWithResponse as exc:
         usage.record_call(db, user, exc.response, model=model, error=str(exc))
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     except coach.CoachError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     usage.record_call(db, user, reply.response, model=model)
-    return _coach_save(db, user, text, image, reply, body.rid)
+    return _coach_save(db, user, text, image, reply, body.rid, body.topic)
 
 
 def _ndjson(obj: dict) -> bytes:
@@ -1780,7 +1783,7 @@ def coach_stream(body: CoachIn, user: User = Depends(auth.current_user), db: Ses
     Errors found before the model is asked are ordinary HTTP errors."""
     text, image, extra = _coach_prepare(body, user, db)
     model = get_settings().coach_model
-    user_id, rid = user.id, body.rid
+    user_id, rid, topic = user.id, body.rid, body.topic
 
     def stop_asked() -> bool:  # a peek: the mark is used up by _coach_save or below
         if rid is None:
@@ -1794,7 +1797,8 @@ def coach_stream(body: CoachIn, user: User = Depends(auth.current_user), db: Ses
             me = sdb.get(User, user_id)
             reply, meter = None, {}
             try:
-                for piece in coach.ask_stream(sdb, me, text, extra=extra, image=image, stopped=stop_asked, meter=meter):
+                for piece in coach.ask_stream(sdb, me, text, extra=extra, image=image, topic=topic,
+                                                 stopped=stop_asked, meter=meter):
                     if piece is coach.RESET:
                         yield _ndjson({"reset": True})
                     elif isinstance(piece, str):
@@ -1823,7 +1827,7 @@ def coach_stream(body: CoachIn, user: User = Depends(auth.current_user), db: Ses
                 return
             usage.record_call(sdb, me, reply.response, model=model)
             try:
-                done = _coach_save(sdb, me, text, image, reply, rid)
+                done = _coach_save(sdb, me, text, image, reply, rid, topic)
             except HTTPException as exc:
                 yield _ndjson({"error": exc.detail, "status": exc.status_code})
                 return

@@ -167,3 +167,23 @@ def test_the_routing_is_off_when_both_models_are_the_same(client, coach_streams,
     from app.config import get_settings
     monkeypatch.setattr(get_settings(), "coach_heavy_model", get_settings().coach_model)
     assert sent_model(client, coach_streams, "Составь программу") == get_settings().coach_model
+
+
+def test_the_button_the_chat_was_opened_from_picks_the_heavy_model(client, db, admin, coach_streams):
+    from app.config import get_settings
+    light, heavy = get_settings().coach_model, get_settings().coach_heavy_model
+    admin.daily_limit_usd = 10.0
+    db.commit()
+
+    def model(text, **extra):
+        held = coach_streams(fake_response("Ок"))
+        assert "done" in lines(client, text, **extra)[-1]
+        return held["kwargs"]["model"]
+
+    # «Хочу поменять программу: » edited down to words without «программа»: the button still says what it is.
+    assert model("убери становую, болит спина", topic="program") == heavy
+    assert db.query(ChatMessage).filter(ChatMessage.role == "user").one().topic == "program"
+    assert model("а вместо неё что?") == heavy and model("ок") == heavy  # the talk stays heavy for its turns
+    assert model("сколько воды пить?") == light
+    assert model("Как техника?", topic="analysis") == heavy
+    assert client.post("/api/coach/stream", json={"text": "x", "topic": "anything"}).status_code == 422
