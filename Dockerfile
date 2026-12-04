@@ -24,5 +24,4 @@ ENV MALLOC_ARENA_MAX=2 PYTHONUNBUFFERED=1
 EXPOSE 8000
 
 # uvicorn straight from the venv: "uv run" would sit next to it as a second process.
-CMD ["/app/.venv/bin/uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "*",
-     "--timeout-graceful-shutdown", "3"]
+CMD ["/app/.venv/bin/uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "*", "--timeout-graceful-shutdown", "3"]
