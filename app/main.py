@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import threading
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException
@@ -23,6 +24,9 @@ async def lifespan(_: FastAPI):
     with SessionLocal() as db:
         photos.cleanup_safely(db)
     task = asyncio.create_task(reminders.loop()) if settings.scheduler_enabled and push.enabled() else None
+    # The Anthropic SDK is imported where it is used (4 s on the VPS): the server listens without it,
+    # and it is warmed up here in the background, so the first photo after a deploy does not wait for it.
+    threading.Thread(target=lambda: __import__("anthropic"), daemon=True).start()
     yield
     if task:
         task.cancel()

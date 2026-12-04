@@ -5,7 +5,7 @@ WORKDIR /app
 RUN pip install --no-cache-dir uv
 
 # Bytecode is compiled into the image: a new container otherwise compiles every import on its
-# first start, which on this VPS took 17 s of 502 after each deploy.
+# first start, which on this VPS doubled the 502 after each deploy.
 ENV UV_COMPILE_BYTECODE=1
 
 COPY pyproject.toml uv.lock ./
@@ -24,4 +24,5 @@ ENV MALLOC_ARENA_MAX=2 PYTHONUNBUFFERED=1
 EXPOSE 8000
 
 # uvicorn straight from the venv: "uv run" would sit next to it as a second process.
-CMD ["/app/.venv/bin/uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "*"]
+CMD ["/app/.venv/bin/uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "*",
+     "--timeout-graceful-shutdown", "3"]

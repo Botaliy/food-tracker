@@ -10,7 +10,6 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, timedelta
 from zoneinfo import ZoneInfo
 
-import anthropic
 from pydantic import BaseModel, ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
@@ -135,7 +134,7 @@ def logged_days(digest: dict) -> int:
     return sum(1 for d in digest["days"] if d.get("logged", True))
 
 
-def review(digest: dict, client: anthropic.Anthropic | None = None) -> ReviewResult:
+def review(digest: dict, client: "anthropic.Anthropic | None" = None) -> ReviewResult:
     settings = get_settings()
     kwargs: dict = {
         "model": settings.review_model,
@@ -148,6 +147,7 @@ def review(digest: dict, client: anthropic.Anthropic | None = None) -> ReviewRes
         kwargs["betas"] = ["server-side-fallback-2026-07-01"]
         kwargs["fallbacks"] = "default"
 
+    import anthropic  # here, not at the top: the SDK takes seconds to import, and the server should listen first (app.main)
     client = client or _client()
     try:
         response = client.beta.messages.create(**kwargs)

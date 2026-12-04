@@ -17,7 +17,6 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-import anthropic
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
@@ -354,7 +353,7 @@ def context(db: Session, user: User, now: datetime | None = None) -> list[ChatMe
     return rows
 
 
-def ask(db: Session, user: User, text: str, client: anthropic.Anthropic | None = None,
+def ask(db: Session, user: User, text: str, client: "anthropic.Anthropic | None" = None,
         extra: dict | None = None, image: bytes | None = None) -> CoachReply:
     """`extra` joins the snapshot: data the API layer computes (expenditure). `image`: a JPEG
     for this message only; later turns see just a note that there was one."""
@@ -388,6 +387,7 @@ def ask(db: Session, user: User, text: str, client: anthropic.Anthropic | None =
         kwargs["betas"] = ["server-side-fallback-2026-07-01"]
         kwargs["fallbacks"] = "default"
 
+    import anthropic  # here, not at the top: the SDK takes seconds to import, and the server should listen first (app.main)
     client = client or _client()
     try:
         response = client.beta.messages.create(**kwargs)

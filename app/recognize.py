@@ -10,7 +10,6 @@ import json
 import logging
 from dataclasses import dataclass, field
 
-import anthropic
 from pydantic import BaseModel, Field, ValidationError
 
 from app.config import get_settings
@@ -190,7 +189,8 @@ class RecipeResult:
     response: object = field(repr=False)
 
 
-def _client() -> anthropic.Anthropic:
+def _client() -> "anthropic.Anthropic":
+    import anthropic
     key = get_settings().anthropic_api_key
     # Without a key the SDK fails with a bare TypeError on the first request.
     if not key:
@@ -200,7 +200,7 @@ def _client() -> anthropic.Anthropic:
 
 
 def recognize(image_jpeg: bytes | None, note: str, hints: list[str] | tuple = (),
-              client: anthropic.Anthropic | None = None) -> RecognizeResult:
+              client: "anthropic.Anthropic | None" = None) -> RecognizeResult:
     """Call the model. `hints` are the user's usual corrections (app.corrections).
     The raw response is returned too, for usage accounting."""
     if image_jpeg is None and not note.strip():
@@ -219,7 +219,7 @@ def recognize(image_jpeg: bytes | None, note: str, hints: list[str] | tuple = ()
     return RecognizeResult(recognition=recognition, response=response)
 
 
-def recognize_recipe(image_jpeg: bytes | None, note: str, client: anthropic.Anthropic | None = None) -> RecipeResult:
+def recognize_recipe(image_jpeg: bytes | None, note: str, client: "anthropic.Anthropic | None" = None) -> RecipeResult:
     """The same call in its second mode: a whole dish's raw ingredients and its cooked weight."""
     if image_jpeg is None and not note.strip():
         raise RecognizeError("Нужно фото или описание рецепта")
@@ -234,7 +234,7 @@ def recognize_recipe(image_jpeg: bytes | None, note: str, client: anthropic.Anth
 
 
 def _call(image_jpeg: bytes | None, text: str, system: str, schema: dict,
-          client: anthropic.Anthropic | None) -> tuple[object, object]:
+          client: "anthropic.Anthropic | None") -> tuple[object, object]:
     """One Messages API call with a JSON schema: the raw response and the parsed JSON."""
     settings = get_settings()
     content: list[dict] = []
@@ -257,6 +257,7 @@ def _call(image_jpeg: bytes | None, text: str, system: str, schema: dict,
         kwargs["betas"] = ["server-side-fallback-2026-07-01"]
         kwargs["fallbacks"] = "default"
 
+    import anthropic  # here, not at the top: the SDK takes seconds to import, and the server should listen first (app.main)
     client = client or _client()
     try:
         response = client.beta.messages.create(**kwargs)
