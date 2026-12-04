@@ -411,11 +411,19 @@ function openExerciseCard(id, name, measure) {
   const paint = (sel, html) => { const box = $(sel); if (box && seq === excSeq) box.innerHTML = html; };
   const auth = () => { if (seq === excSeq) closeSheet(); renderAuth(); };
   const fail = (err, what) => `<p class="muted small wk-fail">${esc(err.status === 0 ? `Нет сети — ${what} появится, когда будет связь` : err.message)}</p>`;
-  // Each block lives through the other's request failing.
-  api(`/api/exercises/${id}`).then((c) => {
+  const card = (c, stale) => {
     paint("#exc-meta", esc([c.muscle, c.equipment, c.own && "моё"].filter(Boolean).join(" · ")));
-    paint("#exc-main", excRecordsHtml(c.measure, c.records) + excPhotosHtml(c.images, name) + excGuideHtml(c.guide));
-  }, (err) => err.status === 401 ? auth() : paint("#exc-main", fail(err, "этот блок")));
+    paint("#exc-main", (stale ? '<p class="muted small exc-none">Нет сети — карточка с прошлого раза, рекорды могли измениться</p>' : "")
+      + excRecordsHtml(c.measure, c.records) + excPhotosHtml(c.images, name) + excGuideHtml(c.guide));
+  };
+  // Each block lives through the other's request failing. The card as last seen is kept on the
+  // device: with no network it is shown instead (its photos come from the service worker's cache).
+  api(`/api/exercises/${id}`).then((c) => { store(`exc-${id}`, c); card(c); }, (err) => {
+    if (err.status === 401) return auth();
+    const saved = err.status === 0 ? readStored(`exc-${id}`, null) : null;
+    if (saved) card(saved, true);
+    else paint("#exc-main", fail(err, "этот блок"));
+  });
   api(`/api/exercises/${id}/history`).then((list) => paint("#exc-hist", exHistoryHtml(list, name, measure)),
     (err) => err.status === 401 ? auth() : paint("#exc-hist", fail(err, "история")));
 }
@@ -497,7 +505,8 @@ function gymProgramsHtml() {
   if (pg.level === "prog") return gymPgProgHtml();
   const empty = pg.list && !pg.list.length;
   return `${gymTop("Программы")}
-    ${empty ? "" : `<button class="block with-ico gpl-new" data-gpl-new>${ICONS.plus}<span>Новая программа</span></button>`}
+    ${empty ? "" : `<button class="block with-ico gpl-new" data-gpl-new>${ICONS.plus}<span>Новая программа</span></button>
+      ${gymDrafts().new ? '<button class="link gpl-draft" data-gpl-hand>Продолжить черновик новой программы</button>' : ""}`}
     <div id="gpl-box">${gymPgListHtml()}</div>`;
 }
 
@@ -509,9 +518,10 @@ function gymPgListHtml() {
     <div class="row tight"><span class="wk-banner-ico">${ICONS.list}</span><b class="grow">Пока ни одной программы</b></div>
     <p class="muted small">Собери дни и упражнения сам или попроси коуча — он спросит цель, дни и оборудование.</p>
     ${gymNewChoices()}</div>`;
+  const drafts = gymDrafts(); // unsaved edits kept on this device, by program id
   return list.map((p) => `<button class="card gpl-card${p.active ? " on" : ""}" data-gpl-open="${p.id}">
     <span class="grow"><b>${esc(p.name)}</b><span class="small muted">${daysWord(p.days.length)}${p.days.length ? ` · ${esc(p.days.map((d) => d.name).join(", "))}` : ""}</span></span>
-    ${p.active ? '<span class="gpl-badge">Активная</span>' : ""}<span class="muted">${ICONS.right}</span></button>`).join("");
+    ${drafts[p.id] ? '<span class="gpl-badge draft">Черновик</span>' : ""}${p.active ? '<span class="gpl-badge">Активная</span>' : ""}<span class="muted">${ICONS.right}</span></button>`).join("");
 }
 
 const gymNewChoices = () => `<div class="gpl-choices">
@@ -979,6 +989,14 @@ function gymPgClick(t) {
 const gymEdTyping = () => document.documentElement.classList.toggle("ged-typing", !!document.activeElement?.closest?.("#ged"));
 
 // ---- events (on elements that exist before any script runs) ----
+
+// A photo that did not load (no network and never seen before) leaves no empty frame.
+document.getElementById("sheet-body").addEventListener("error", (e) => {
+  const fig = e.target.closest?.(".exc-photos figure"), box = fig?.parentElement;
+  if (!fig) return;
+  fig.remove();
+  if (!box.children.length) box.remove();
+}, true);
 
 document.getElementById("tabbar").addEventListener("click", (e) => {
   const tab = e.target.closest("[data-gtab]")?.dataset.gtab;
