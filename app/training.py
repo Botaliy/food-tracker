@@ -719,6 +719,7 @@ STATS_WEEKS = 12
 MUSCLE_DAYS = 28
 RECORD_DAYS = 30
 STATS_RECORDS = 10
+STATS_DAYS = 365  # how far back the sub-tab reads: its totals, streak and records are of the last year
 # What a fresh record is judged by, per measure: (kind, session_stats key), the first one the exercise has.
 RECORD_KINDS = {"weight_reps": (("e1rm", "e1rm"), ("weight", "best_weight_kg"), ("reps", "best_reps")),
                 "reps": (("reps", "best_reps"),), "time": (("seconds", "max_seconds"),),
@@ -808,10 +809,14 @@ def training_stats(today: date, workouts, sessions) -> dict:
 
 
 def stats(db: Session, user: User) -> dict:
+    """training_stats over the last STATS_DAYS, so the request stays the same size as the history grows.
+    A record is the best of that year; an exercise's card (exercise_records) still counts all of it."""
+    today = diary.today(user)
+    since = today - timedelta(days=STATS_DAYS - 1)
     workouts = db.execute(select(Workout.day, Workout.minutes)
-                          .where(Workout.user_id == user.id, Workout.in_progress.is_(False))).all()
-    return training_stats(diary.today(user), [tuple(r) for r in workouts],
-                          [(w.day, e, sets) for w, e, sets in _sessions(db, user.id)])
+                          .where(Workout.user_id == user.id, Workout.in_progress.is_(False), Workout.day >= since)).all()
+    return training_stats(today, [tuple(r) for r in workouts],
+                          [(w.day, e, sets) for w, e, sets in _sessions(db, user.id, since=since)])
 
 
 # ---------- body measurements ----------

@@ -120,6 +120,19 @@ def test_stats_endpoint(client, db, health):
     assert bob_client(db).get("/api/training/stats").json()["totals"] == {"workouts": 0, "minutes": 0, "volume_kg": 0, "streak_weeks": 0}
 
 
+def test_stats_read_one_year_back(client, db):
+    """Older workouts stay out of the totals and are not what a record is measured against."""
+    today = _local_today()
+    done_workout(client, db, "10:00", 60, [w(100, 5)], day=today - timedelta(days=tr.STATS_DAYS))
+    done_workout(client, db, "11:00", 60, [w(60, 5)], day=today - timedelta(days=tr.STATS_DAYS - 1))
+    done_workout(client, db, "12:00", 60, [w(70, 5)], day=today)
+    s = client.get("/api/training/stats").json()
+    assert s["totals"]["workouts"] == 2 and s["totals"]["volume_kg"] == 650.0
+    assert [(r["value"], r["previous"]) for r in s["records"]] == [(tr.e1rm(70, 5), tr.e1rm(60, 5))]
+    card = client.get(f"/api/exercises/{ex_id(client, BENCH)}").json()
+    assert card["records"]["best_weight"]["weight_kg"] == 100  # the exercise's card still counts everything
+
+
 def test_stats_without_workouts(client):
     s = client.get("/api/training/stats").json()
     assert len(s["weeks"]) == 12 and all(x["workouts"] == x["sets"] == x["volume_kg"] == 0 for x in s["weeks"])
