@@ -27,22 +27,22 @@ function progTarget(pe) {
     target_weight_kg: pe.suggested?.weight_kg ?? pe.weight_kg, target_seconds: pe.seconds, target_distance_km: pe.distance_km });
 }
 
-// today: the picked day as the thing to do now, without the program's edit links.
-function programCard({ today = false } = {}) {
+// A program exercise's line: the name, the target, «↑ +2,5 кг» when the weight goes up today.
+const progItem = (pe) => `<li><span>${esc(pe.exercise.name)}</span>
+  <span class="muted">${esc(progTarget(pe))}${pe.suggested?.reason === "up" ? ` ${upMark(pe.suggested.step)}` : ""}</span></li>`;
+
+// «Сегодня»: the picked day of the active program as the thing to do now.
+function programCard() {
   const p = wkProg.program, day = p.days.find((d) => d.id === wkProg.day) || p.days[0];
   const n = day.exercises.length;
-  return `<div class="card wk-prog${today ? " gym-next" : ""}">
-    ${today ? `<div class="muted small">${day.id === p.next_day_id ? "Следующая по программе" : "По программе"} · ${esc(p.name)}</div>
-      <div class="gym-next-title">${esc(day.name)}</div>
-      <div class="muted small">${n} ${plural(n, "упражнение", "упражнения", "упражнений")}</div>`
-    : `<div class="row between"><b>${esc(p.name)}</b><span class="muted small">${p.days.length} ${plural(p.days.length, "день", "дня", "дней")}</span></div>`}
+  return `<div class="card wk-prog gym-next">
+    <div class="muted small">${day.id === p.next_day_id ? "Следующая по программе" : "По программе"} · ${esc(p.name)}</div>
+    <div class="gym-next-title">${esc(day.name)}</div>
+    <div class="muted small">${n} ${plural(n, "упражнение", "упражнения", "упражнений")}</div>
     ${p.days.length > 1 ? `<div class="wk-days">${p.days.map((d) => `<button class="chip-btn ${d.id === day.id ? "on" : ""}" data-wk-day="${d.id}">
       <span>${esc(d.name)}</span>${d.last_done ? `<small>был ${shortDate(d.last_done)}</small>` : ""}</button>`).join("")}</div>` : ""}
-    <ul class="act-items wk-prog-list">${day.exercises.map((pe) => `<li><span>${esc(pe.exercise.name)}</span>
-      <span class="muted">${esc(progTarget(pe))}${pe.suggested?.reason === "up" ? ` ${upMark(pe.suggested.step)}` : ""}</span></li>`).join("")}</ul>
+    <ul class="act-items wk-prog-list">${day.exercises.map(progItem).join("")}</ul>
     <button class="primary block gym-go" data-wk-day-start="${day.id}">Начать: ${esc(day.name)}</button>
-    ${today ? "" : `<div class="row wk-prog-links"><button class="link" data-wk-prog-edit>Изменить с коучем</button>
-      <button class="link muted" data-wk-prog-stop>Остановить программу</button></div>`}
   </div>`;
 }
 
@@ -69,17 +69,22 @@ function gymRecent(list) {
 
 async function loadTraining() {
   // Coming into the mode from elsewhere starts on «Сегодня»; a refresh, the workout or the profile keep the sub-tab.
-  if (!["training", "workout", "profile"].includes(state.view)) {
+  const outside = !["training", "workout", "profile"].includes(state.view);
+  if (outside) {
     state.gymTab = "today";
     state.gymEx = null;
+    state.gymPg = null;
   }
   state.gymTab ||= "today";
+  // «Программы» keeps its level (a program, the editor) and fetches its data again.
+  state.gymPg = { level: state.gymPg?.level || "list", id: state.gymPg?.id ?? null, list: null, listError: "", prog: null, progError: "" };
   // The exercise list is fetched again when its sub-tab is shown: «Недавние» change after a workout.
   state.gymEx = { q: state.gymEx?.q || "", muscle: state.gymEx?.muscle || "", list: null, error: "" };
   showTabs("training");
+  if (gymEdShown()) tabbar.hidden = true; // the editor has none
   showSkeleton("training");
   state.view = "training";
-  if (location.hash !== "#training") history.replaceState(null, "", "#training");
+  if (location.hash !== "#training" || (outside && history.state?.gymDepth)) history.replaceState(null, "", "#training");
   // Each block lives through its own request failing.
   const [cur, prog, last, sum, meas] = await Promise.allSettled([api("/api/workouts/current"), api("/api/program"),
     api("/api/workouts/last?limit=10"), api("/api/training/summary"), api("/api/measurements")]);
@@ -93,6 +98,7 @@ async function loadTraining() {
   state.training = sum.status === "fulfilled" ? sum.value : null;
   if (meas.status === "fulfilled") state.measures = meas.value;
   state.trainingTab = { cur, prog, last, sum, meas };
+  if (gymEdShown()) return; // a refresh under the editor: what is typed stays
   renderTraining();
 }
 
@@ -105,9 +111,7 @@ function renderTraining() {
   showTabs("training");
   let body;
   if (tab === "programs") {
-    body = `${gymTop("Программы", wkProg ? "собрана с коучем" : "")}
-      <div id="wk-prog">${wkProg ? programCard() : prog.status === "fulfilled" ? gymProgNew() : gymFailed(prog)}</div>
-      ${wkProg ? '<p class="muted small gym-note">Программу меняет коуч: напиши, что поменять, — он пересоберёт дни и упражнения.</p>' : ""}`;
+    body = gymProgramsHtml();
   } else if (tab === "exercises") {
     const ex = state.gymEx;
     body = `${gymTop("Упражнения", "история и прогресс по каждому")}
@@ -135,7 +139,7 @@ function renderTraining() {
         <li>Составь программу с коучем или начни пустую тренировку</li>
         <li>Отмечай подходы: секундомер и отдых считаются сами</li>
         <li>После — разбор с коучем и прогресс здесь</li></ol></div>` : ""}
-      <div id="wk-prog">${wkProg ? programCard({ today: true }) : prog.status === "fulfilled" ? gymProgNew() : gymFailed(prog)}</div>
+      <div id="wk-prog">${wkProg ? programCard() : prog.status === "fulfilled" ? gymProgNew() : gymFailed(prog)}</div>
       <div class="wk-quick">
         <button class="with-ico" data-wk-new>${ICONS.plus}<span>Пустая тренировка</span></button>
         <button class="with-ico" data-wk-coach-today>${ICONS.chat}<span>Тренировка на сегодня от коуча</span></button>
@@ -147,8 +151,11 @@ function renderTraining() {
         : list.length ? `<div class="gym-sub"><h3 class="sub">Последние тренировки</h3>${list.length > 3 ? '<button class="link" data-gtab-go="stats">Все</button>' : ""}</div>${gymRecent(list.slice(0, 3))}` : ""}`;
   }
   app.innerHTML = `<div id="net-slot">${netBannerHtml()}</div>${body}`;
+  if (tab === "programs" && state.gymPg.level === "edit" && gymEd) tabbar.hidden = true;
+  gymEdTyping();
   showPickedDay();
   if (tab === "exercises" && !state.gymEx.list && !state.gymEx.error) gymExLoad(state.gymEx.q);
+  if (tab === "programs") gymPgFetch();
 }
 
 // Monday to Sunday of this week: a filled circle on a day with a workout, a ring around today.
@@ -177,10 +184,15 @@ function showPickedDay() {
 
 function gymSwitch(tab) {
   if (state.view !== "training" || !state.trainingTab || !GYM_TABS.some(([id]) => id === tab)) return;
+  // The tab bar always lands on a sub-tab's first level: a program or the editor pushed onto the history goes.
+  const depth = history.state?.gymDepth || 0;
+  Object.assign(state.gymPg, { level: "list", id: null });
   state.gymTab = tab;
   if (tab === "exercises" && state.gymEx?.error) state.gymEx.error = ""; // try the list again
+  if (tab === "programs") Object.assign(state.gymPg, { list: null, listError: "" });
   renderTraining();
   window.scrollTo(0, 0);
+  if (depth) history.go(-depth);
 }
 
 // ---- «Упражнения»: the catalog by name from the server, by muscle here ----
@@ -207,11 +219,15 @@ function gymExPaint() {
 }
 
 function gymExHtml() {
-  const { list, q, muscle, error } = state.gymEx;
+  return gymExListHtml(state.gymEx, "data-gex", ICONS.right);
+}
+
+// A catalog list (the «Упражнения» sub-tab, the editor's picker): recent first and by muscle, or flat when filtered.
+function gymExListHtml({ list, q, muscle, error }, attr, mark) {
   if (error) return `<p class="muted small wk-fail">${esc(error)}</p>`;
   if (!list) return '<div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div>';
-  const row = (e) => `<button class="ex-row gym-ex" data-gex="${e.id}"><span class="grow"><b>${esc(e.name)}</b>
-    <span class="small muted">${esc(e.muscle)} · ${esc(e.equipment)}${e.own ? " · моё" : ""}</span></span><span class="muted">${ICONS.right}</span></button>`;
+  const row = (e) => `<button class="ex-row gym-ex" ${attr}="${e.id}"><span class="grow"><b>${esc(e.name)}</b>
+    <span class="small muted">${esc(e.muscle)} · ${esc(e.equipment)}${e.own ? " · моё" : ""}</span></span><span class="muted">${mark}</span></button>`;
   const shown = muscle ? list.filter((e) => e.muscle === muscle) : list;
   if (!shown.length) return `<p class="muted small gym-note">${q ? "Такого в списке нет" : "В этой группе пока пусто"}</p>`;
   if (q || muscle) return shown.map(row).join("");
@@ -277,18 +293,480 @@ function excGuideHtml(g) {
     </div>`;
 }
 
-async function stopProgram(btn) {
-  if (!confirm("Остановить программу? Тренировки по ней останутся в дневнике.")) return;
+// ---- «Программы»: the library, one program, the editor ----
+// Three levels, each a history entry on #training (state { gymProg: id } / { gymEdit: id | "new" },
+// with gymDepth: how many of ours sit on top of the sub-tab), so Android's Back goes one level up.
+// state.gymPg: { level: "list" | "prog" | "edit", id, list, listError, prog, progError }.
+
+let gymEd = null;        // the editor: { id, from, name, goal, days: [{ id, name, exercises: [item] }], base, bad }
+let gymEdPending = null; // the editor waiting for «Продолжить черновик» / «Начать заново»
+let gymPick = null;      // the exercise picker in the editor: { day, q, muscle, list, error }
+let gymPickTimer = null;
+let gymParamRest = null; // the rest picked in the open parameters sheet
+
+const GYM_MAX_DAYS = 7, GYM_MAX_EX = 15;
+// A new exercise's targets until the user sets its own.
+const GED_DEFAULTS = {
+  weight_reps: { sets: 3, reps_min: 8, reps_max: 12, rest_s: 90 },
+  reps: { sets: 3, reps_min: 10, reps_max: 15, rest_s: 60 },
+  time: { sets: 3, seconds: 45, rest_s: 60 },
+  distance: { sets: 1, seconds: 1800, rest_s: 60 },
+};
+const gymFail = (err, what) => (err.status === 0 ? `Нет сети — ${what} появится, когда будет связь` : err.message);
+
+function gymSubTop(title, back, attr) {
+  return `<header class="top gym-head">
+    <div class="gym-head-row"><button class="gym-exit" ${attr}>${ICONS.left}<span>${esc(back)}</span></button>${profileButton()}</div>
+    <h1>${esc(title)}</h1>
+  </header>`;
+}
+
+function gymProgramsHtml() {
+  const pg = state.gymPg;
+  if (pg.level === "edit" && gymEd) return gymEdHtml();
+  if (pg.level === "prog") return gymPgProgHtml();
+  const empty = pg.list && !pg.list.length;
+  return `${gymTop("Программы")}
+    ${empty ? "" : `<button class="block with-ico gpl-new" data-gpl-new>${ICONS.plus}<span>Новая программа</span></button>`}
+    <div id="gpl-box">${gymPgListHtml()}</div>`;
+}
+
+function gymPgListHtml() {
+  const { list, listError } = state.gymPg;
+  if (listError) return `<p class="muted small wk-fail">${esc(listError)}</p>`;
+  if (!list) return '<div class="skeleton"></div><div class="skeleton"></div>';
+  if (!list.length) return `<div class="card wk-prog-new">
+    <div class="row tight"><span class="wk-banner-ico">${ICONS.list}</span><b class="grow">Пока ни одной программы</b></div>
+    <p class="muted small">Собери дни и упражнения сам или попроси коуча — он спросит цель, дни и оборудование.</p>
+    ${gymNewChoices()}</div>`;
+  return list.map((p) => `<button class="card gpl-card${p.active ? " on" : ""}" data-gpl-open="${p.id}">
+    <span class="grow"><b>${esc(p.name)}</b><span class="small muted">${daysWord(p.days.length)}${p.days.length ? ` · ${esc(p.days.map((d) => d.name).join(", "))}` : ""}</span></span>
+    ${p.active ? '<span class="gpl-badge">Активная</span>' : ""}<span class="muted">${ICONS.right}</span></button>`).join("");
+}
+
+const gymNewChoices = () => `<div class="gpl-choices">
+  <button class="primary block with-ico" data-gpl-hand>${ICONS.pencil}<span>Собрать вручную</span></button>
+  <button class="block with-ico" data-gpl-coach>${ICONS.chat}<span>Составить с коучем</span></button></div>`;
+
+function gymPgProgHtml() {
+  const { prog: p, progError } = state.gymPg;
+  const head = gymSubTop(p?.name || "Программа", "Программы", "data-gpl-back");
+  if (progError) return `${head}<p class="muted small wk-fail">${esc(progError)}</p>`;
+  if (!p) return `${head}<div class="skeleton"></div><div class="skeleton"></div>`;
+  return `${head}
+    <div class="gpl-meta">${p.active ? '<span class="gpl-badge">Активная</span>' : ""}<span class="muted small">${daysWord(p.days.length)}</span></div>
+    ${p.goal ? `<p class="muted small gpl-goal">${esc(p.goal)}</p>` : ""}
+    ${p.days.map((d) => `<div class="card wk-prog gpl-day">
+      <div class="row between"><b>${esc(d.name)}</b><span class="muted small">${p.active && d.id === p.next_day_id ? "следующий" : d.last_done ? `был ${shortDate(d.last_done)}` : ""}</span></div>
+      <ul class="act-items wk-prog-list">${d.exercises.map(progItem).join("")}</ul>
+      ${p.active ? `<button class="${d.id === p.next_day_id ? "primary " : ""}block" data-wk-day-start="${d.id}">Начать: ${esc(d.name)}</button>` : ""}
+    </div>`).join("")}
+    <div class="gpl-actions">
+      ${p.active ? "" : '<button class="primary block" data-gpl-activate>Сделать активной</button>'}
+      <button class="block with-ico" data-gpl-edit>${ICONS.pencil}<span>Изменить</span></button>
+      ${p.active ? `<button class="block with-ico" data-wk-prog-edit>${ICONS.chat}<span>Изменить с коучем</span></button>` : ""}
+      <button class="link gpl-delete" data-gpl-delete>Удалить программу</button>
+    </div>`;
+}
+
+// The data of the level shown, fetched once per level; an answer for a level since left is dropped.
+function gymPgFetch() {
+  const pg = state.gymPg;
+  const paint = () => { if (!pg.auth && state.gymPg === pg && state.view === "training" && state.gymTab === "programs" && !gymEdShown()) renderTraining(); };
+  const failed = (err, key, what) => { if (err.status === 401) { pg.auth = true; return renderAuth(); } pg[key] = err.status === 404 ? "Программа не найдена" : gymFail(err, what); };
+  if (pg.level === "list" && !pg.list && !pg.listError && !pg.listBusy) {
+    pg.listBusy = true;
+    api("/api/programs").then((list) => (pg.list = list), (err) => failed(err, "listError", "список"))
+      .finally(() => { pg.listBusy = false; if (pg.level === "list") paint(); });
+  }
+  if (pg.level === "prog" && pg.id && pg.prog?.id !== pg.id && !pg.progError && pg.progBusy !== pg.id) {
+    const id = (pg.progBusy = pg.id);
+    api(`/api/programs/${id}`).then((p) => { if (pg.id === id) pg.prog = p; }, (err) => { if (pg.id === id) failed(err, "progError", "программа"); })
+      .finally(() => { pg.progBusy = null; if (pg.level === "prog" && pg.id === id) paint(); });
+  }
+}
+
+// ---- moving between the levels ----
+
+function gymPgFromHistory() {
+  const s = history.state || {};
+  if (s.gymEdit != null) return { level: "edit", id: s.gymEdit === "new" ? null : s.gymEdit };
+  if (s.gymProg != null) return { level: "prog", id: s.gymProg };
+  return { level: "list", id: null };
+}
+
+function gymPgShow(level, id = null) {
+  const pg = state.gymPg;
+  if (level === "prog" && pg.id !== id) Object.assign(pg, { prog: null, progError: "" });
+  if (level === "list") pg.listError = "";
+  Object.assign(pg, { level, id });
+  state.gymTab = "programs";
+  renderTraining();
+  window.scrollTo(0, 0);
+}
+
+function gymPgPush(level, id) {
+  const depth = (history.state?.gymDepth || 0) + 1;
+  history.pushState(level === "edit" ? { gymEdit: id ?? "new", gymDepth: depth } : { gymProg: id, gymDepth: depth }, "", "#training");
+  if (level === "prog") Object.assign(state.gymPg, { prog: null, progError: "" }); // opened anew: fresh data
+  gymPgShow(level, id);
+}
+
+// One level up: through the history when the level is ours on it, so Back and the button agree.
+function gymPgUp() {
+  if (history.state?.gymDepth) return history.back();
+  const { level } = state.gymPg;
+  if (level === "edit" && gymEd?.id && gymEd.from === "prog") return gymPgShow("prog", gymEd.id);
+  gymPgShow("list");
+}
+
+function gymPgOpen(id) {
+  if (state.gymPg.level === "list") gymPgPush("prog", id);
+}
+
+function gymPgNewSheet() {
+  openSheet(`<div class="row between"><h2>Новая программа</h2><button class="ghost" data-close aria-label="Закрыть">${ICONS.close}</button></div>
+    <p class="muted small">Собери дни и упражнения сам или попроси коуча — он спросит цель, дни и оборудование и составит план.</p>
+    ${gymNewChoices()}`);
+}
+
+// After a save, an activation or a delete: «Сегодня» and the library are fetched again (loadTraining
+// keeps the sub-tab and the level), the program as the server answered is shown at once.
+function gymPgReload(p) {
+  if (state.view !== "training") return;
+  loadTraining();
+  if (p) Object.assign(state.gymPg, { prog: p, id: p.id });
+}
+
+async function gymPgActivate(btn) {
+  const id = state.gymPg.prog?.id;
+  if (!id) return;
   btn.disabled = true;
   try {
-    await api("/api/program", { method: "DELETE" });
-    toast("Программа остановлена");
-    loadTraining();
+    const p = await api(`/api/programs/${id}/activate`, { method: "POST" });
+    toast("Теперь это активная программа");
+    gymPgReload(p);
+    if (state.gymPg.level === "prog") renderTraining();
   } catch (err) {
     btn.disabled = false;
+    if (err.status === 401) return renderAuth();
     toast(err.status === 0 ? "Нужна сеть" : err.message);
   }
 }
+
+async function gymPgDelete(btn) {
+  const p = state.gymPg.prog;
+  if (!p || !confirm(`Удалить программу «${p.name}»? Тренировки, сделанные по ней, останутся в дневнике.`)) return;
+  btn.disabled = true;
+  try {
+    await api(`/api/programs/${p.id}`, { method: "DELETE" });
+    toast("Программа удалена");
+    Object.assign(state.gymPg, { level: "list", id: null });
+    gymPgReload();
+    if (history.state?.gymDepth) history.back();
+  } catch (err) {
+    btn.disabled = false;
+    if (err.status === 401) return renderAuth();
+    toast(err.status === 0 ? "Нужна сеть" : err.message);
+  }
+}
+
+// ---- the editor: a draft kept on this device until saved or cancelled ----
+
+const gymEdShown = () => state.view === "training" && state.gymTab === "programs" && state.gymPg?.level === "edit" && !!gymEd && !!document.getElementById("ged");
+const gymEdKey = (id) => id ?? "new";
+const gymEdSig = (ed) => JSON.stringify({ name: ed.name, goal: ed.goal, days: ed.days });
+const gymEdDirty = () => !!gymEd && gymEdSig(gymEd) !== gymEd.base;
+
+function gymEdItem(e, x = {}) {
+  return { exercise: { id: e.id, name: e.name, muscle: e.muscle, equipment: e.equipment, measure: e.measure },
+    sets: 1, reps_min: null, reps_max: null, weight_kg: null, seconds: null, distance_km: null, rest_s: 90, note: "",
+    ...GED_DEFAULTS[e.measure], ...x };
+}
+
+function gymEdFrom(p) {
+  const ed = { id: p?.id ?? null, name: p?.name || "", goal: p?.goal || "",
+    days: p ? p.days.map((d) => ({ id: d.id, name: d.name, exercises: d.exercises.map((pe) => gymEdItem(pe.exercise, {
+      sets: pe.sets, reps_min: pe.reps_min, reps_max: pe.reps_max, weight_kg: pe.weight_kg, seconds: pe.seconds,
+      distance_km: pe.distance_km, rest_s: pe.rest_s, note: pe.note || "" })) }))
+      : [{ id: null, name: "", exercises: [] }] };
+  ed.base = gymEdSig(ed);
+  return ed;
+}
+
+function gymEdStash() {
+  if (!gymEd) return;
+  const key = gymEdKey(gymEd.id);
+  if (gymEdDirty()) store("gym-draft", { key, at: Date.now(), ed: { id: gymEd.id, name: gymEd.name, goal: gymEd.goal, days: gymEd.days } });
+  else if (readStored("gym-draft", null)?.key === key) store("gym-draft", null);
+}
+function gymEdDropDraft(id) {
+  if (readStored("gym-draft", null)?.key === gymEdKey(id)) store("gym-draft", null);
+}
+
+// p: the program to edit, null for a new one; from: the level it was opened from.
+function gymEdOpen(p, from) {
+  const fresh = gymEdFrom(p);
+  const saved = readStored("gym-draft", null);
+  if (saved?.key === gymEdKey(fresh.id) && saved.ed?.days && gymEdSig(saved.ed) !== fresh.base) {
+    gymEdPending = { fresh, saved, from };
+    const when = new Date(saved.at).toLocaleString("ru-RU", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+    return openSheet(`<div class="row between"><h2>Есть черновик</h2><button class="ghost" data-close aria-label="Закрыть">${ICONS.close}</button></div>
+      <p class="muted small">${p ? "Эту программу ты уже начинал менять" : "Новую программу ты уже начинал собирать"} — ${esc(when)}, правки не сохранены.</p>
+      <div class="gpl-choices"><button class="primary block" data-ged-resume>Продолжить черновик</button>
+      <button class="block" data-ged-fresh>Начать заново</button></div>`);
+  }
+  gymEdStart(fresh, from);
+}
+
+function gymEdStart(ed, from) {
+  gymEd = { ...ed, from, bad: [] };
+  gymPgPush("edit", ed.id);
+}
+
+function gymEdHtml() {
+  return `<header class="top gym-head">
+      <div class="gym-head-row"><button class="gym-exit" data-ged-back>${ICONS.left}<span>Назад</span></button></div>
+      <h1>${gymEd.id ? "Изменить программу" : "Новая программа"}</h1>
+    </header>
+    <div id="ged">${gymEdBodyHtml()}</div>
+    <div class="ged-space"></div>
+    <div class="ged-bar"><button class="primary block" data-ged-save>Сохранить</button><button class="link" data-ged-cancel>Отмена</button></div>`;
+}
+
+function gymEdBodyHtml() {
+  const ed = gymEd, n = ed.days.length;
+  return `<label for="ged-name">Название</label>
+    <input id="ged-name" class="ged-name" maxlength="60" value="${esc(ed.name)}" placeholder="Например, Фулбади 3 дня" autocomplete="off" enterkeyhint="done">
+    ${ed.days.map((d, i) => `<div class="card ged-day${ed.bad.includes(i) ? " bad" : ""}" data-ged-day="${i}">
+      <div class="ged-day-head">
+        <input class="ged-day-name" data-ged-day-name="${i}" maxlength="60" value="${esc(d.name)}" placeholder="День ${i + 1}" aria-label="Название дня ${i + 1}" autocomplete="off" enterkeyhint="done">
+        <button class="ghost" data-ged-day-move="${i}:-1" aria-label="Поднять день" ${i ? "" : "disabled"}>${ICONS.up}</button>
+        <button class="ghost ged-down" data-ged-day-move="${i}:1" aria-label="Опустить день" ${i < n - 1 ? "" : "disabled"}>${ICONS.up}</button>
+        <button class="ghost" data-ged-day-del="${i}" aria-label="Удалить день" ${n > 1 ? "" : "disabled"}>${ICONS.trash}</button>
+      </div>
+      ${ed.bad.includes(i) ? '<p class="small ged-warn">В этом дне нет упражнений — добавь хотя бы одно или удали день</p>' : ""}
+      ${d.exercises.map((x, j) => `<div class="ged-ex">
+        <button class="ged-ex-main" data-ged-ex="${i}:${j}"><span class="grow"><b>${esc(x.exercise.name)}</b>
+          <span class="small muted">${esc([progTarget(x), x.exercise.measure !== "distance" && x.rest_s ? `отдых ${restLabel(x.rest_s)}` : "", x.note].filter(Boolean).join(" · "))}</span></span></button>
+        <button class="ghost" data-ged-ex-move="${i}:${j}:-1" aria-label="Выше" ${j ? "" : "disabled"}>${ICONS.up}</button>
+        <button class="ghost ged-down" data-ged-ex-move="${i}:${j}:1" aria-label="Ниже" ${j < d.exercises.length - 1 ? "" : "disabled"}>${ICONS.up}</button>
+        <button class="ghost" data-ged-ex-del="${i}:${j}" aria-label="Убрать упражнение">${ICONS.close}</button>
+      </div>`).join("")}
+      ${d.exercises.length < GYM_MAX_EX ? `<button class="ghost-line block with-ico ged-add" data-ged-add-ex="${i}">${ICONS.plus}<span>Добавить упражнение</span></button>` : ""}
+    </div>`).join("")}
+    ${n < GYM_MAX_DAYS ? `<button class="block with-ico ged-add-day" data-ged-add-day>${ICONS.plus}<span>Добавить день</span></button>` : ""}`;
+}
+
+function gymEdPaint() {
+  const box = document.getElementById("ged");
+  if (box && gymEd) box.innerHTML = gymEdBodyHtml();
+}
+
+// A structural change: kept as a draft, drawn again.
+function gymEdChanged() {
+  gymEdStash();
+  gymEdPaint();
+}
+
+const gymSwap = (list, i, d) => {
+  const j = i + d;
+  if (j < 0 || j >= list.length) return;
+  [list[i], list[j]] = [list[j], list[i]];
+};
+
+function gymEdDelDay(i) {
+  const d = gymEd.days[i];
+  if (gymEd.days.length < 2) return;
+  if (d.exercises.length && !confirm(`Удалить «${d.name || `День ${i + 1}`}» вместе с упражнениями?`)) return;
+  gymEd.days.splice(i, 1);
+  gymEd.bad = [];
+  gymEdChanged();
+}
+
+function gymEdAddDay() {
+  if (gymEd.days.length >= GYM_MAX_DAYS) return;
+  gymEd.days.push({ id: null, name: "", exercises: [] });
+  gymEdChanged();
+  document.querySelector(`[data-ged-day="${gymEd.days.length - 1}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+}
+
+function gymEdLeave(cancel) {
+  if (cancel) {
+    if (gymEdDirty() && !confirm("Отменить правки? Черновик удалится.")) return;
+    gymEdDropDraft(gymEd.id);
+    gymEd.base = gymEdSig(gymEd); // nothing left to keep
+  }
+  gymPgUp();
+}
+
+async function gymEdSave(btn) {
+  const ed = gymEd;
+  ed.name = ed.name.trim();
+  if (!ed.name) {
+    toast("Назови программу");
+    return document.getElementById("ged-name")?.focus();
+  }
+  ed.bad = ed.days.flatMap((d, i) => (d.exercises.length ? [] : [i]));
+  if (ed.bad.length) {
+    gymEdPaint();
+    const d = ed.days[ed.bad[0]];
+    toast(ed.bad.length > 1 ? "В некоторых днях нет упражнений" : `В дне «${d.name || `День ${ed.bad[0] + 1}`}» нет упражнений`);
+    return document.querySelector(`[data-ged-day="${ed.bad[0]}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+  const json = { name: ed.name, goal: ed.goal, days: ed.days.map((d) => ({ id: d.id, name: d.name.trim(), exercises: d.exercises.map((x) => ({
+    exercise_id: x.exercise.id, sets: x.sets, reps_min: x.reps_min, reps_max: x.reps_max, weight_kg: x.weight_kg, seconds: x.seconds,
+    distance_km: x.distance_km, rest_s: x.rest_s, note: x.note })) })) };
+  btn.disabled = true;
+  let p;
+  try {
+    p = await api(ed.id ? `/api/programs/${ed.id}` : "/api/programs", { method: ed.id ? "PUT" : "POST", json });
+  } catch (err) {
+    btn.disabled = false;
+    if (err.status === 401) return renderAuth();
+    return toast(err.status === 0 ? "Нужна сеть — черновик останется на телефоне" : err.message);
+  }
+  gymEdDropDraft(ed.id);
+  if (gymEd === ed) gymEd = null;
+  toast(ed.id ? "Программа сохранена" : p.active ? "Программа создана — она активная" : "Программа создана");
+  // Left the editor while it was saving: only the data is fetched again.
+  if (state.view !== "training" || state.gymPg?.level !== "edit" || history.state?.gymEdit == null) return gymPgReload();
+  Object.assign(state.gymPg, { level: "prog", id: p.id });
+  if (ed.from === "prog" && ed.id && history.state.gymDepth > 1) {
+    gymPgReload(p);
+    return history.back(); // to the program's own entry under the editor's
+  }
+  history.replaceState({ gymProg: p.id, gymDepth: history.state.gymDepth || 1 }, "", "#training");
+  gymPgReload(p);
+  renderTraining();
+  window.scrollTo(0, 0);
+}
+
+// ---- the editor's sheets: an exercise's targets, the exercise picker ----
+
+const GED_LIMITS = { sets: ["Подходы", 1, 10, true], reps_min: ["Повторы", 0, 100, true], reps_max: ["Повторы", 0, 100, true],
+  weight_kg: ["Вес", 0, 500, false], seconds: ["Время", 0, 7200, true], minutes: ["Минуты", 0, 120, true], distance_km: ["Км", 0, 200, false] };
+
+function gymEdParams(i, j) {
+  const x = gymEd?.days[i]?.exercises[j];
+  if (!x) return;
+  const m = x.exercise.measure;
+  gymParamRest = x.rest_s;
+  const f = (key, label, value, mode = "numeric") => `<label class="ged-f"><span>${label}</span>
+    <input data-gp="${key}" inputmode="${mode}" value="${esc(value ?? "")}" autocomplete="off" enterkeyhint="done"></label>`;
+  openSheet(`<div class="row between"><h2>${esc(x.exercise.name)}</h2><button class="ghost" data-close aria-label="Закрыть">${ICONS.close}</button></div>
+    <div class="ged-params" data-ged-params="${i}:${j}">
+      ${m !== "distance" ? f("sets", "Подходы", x.sets) : ""}
+      ${m === "weight_reps" || m === "reps" ? `<div class="ged-pair">${f("reps_min", "Повторы от", x.reps_min)}${f("reps_max", "до", x.reps_max)}</div>` : ""}
+      ${m === "weight_reps" ? f("weight_kg", "Вес, кг", dec(x.weight_kg), "decimal") : ""}
+      ${m === "time" ? f("seconds", "Секунды в подходе", x.seconds) : ""}
+      ${m === "distance" ? `<div class="ged-pair">${f("minutes", "Минуты", x.seconds != null ? r0(x.seconds / 60) : "")}${f("distance_km", "Километры", dec(x.distance_km), "decimal")}</div>` : ""}
+      ${m !== "distance" ? `<label>Отдых между подходами</label>
+        <div class="seg seg4">${REST_CHOICES.map((s) => `<button type="button" data-ged-rest="${s}" class="${x.rest_s === s ? "on" : ""}">${restLabel(s)}</button>`).join("")}</div>` : ""}
+      <label class="ged-f"><span>Заметка</span><input data-gp="note" maxlength="200" value="${esc(x.note)}" placeholder="Например, локти ближе к корпусу" autocomplete="off" enterkeyhint="done"></label>
+      <button class="primary block ged-ok" data-ged-params-ok="${i}:${j}">Готово</button>
+    </div>`);
+}
+
+function gymEdParamsApply(i, j) {
+  const x = gymEd?.days[i]?.exercises[j];
+  if (!x) return closeSheet();
+  const v = {};
+  for (const input of sheetBody.querySelectorAll("[data-gp]")) {
+    const key = input.dataset.gp;
+    if (key === "note") { v.note = input.value.trim().replace(/\s+/g, " ").slice(0, 200); continue; }
+    const n = num(input.value), [label, lo, hi, int] = GED_LIMITS[key];
+    if (n != null && (Number.isNaN(n) || n < lo || n > hi || (int && !Number.isInteger(n)))) {
+      input.focus();
+      return toast(`${label}: ${int ? "целое число " : ""}от ${lo} до ${hi}`);
+    }
+    v[key] = n || null;
+  }
+  if ("sets" in v && !v.sets) return toast("Подходы: от 1 до 10");
+  if ("minutes" in v) { v.seconds = v.minutes ? v.minutes * 60 : null; delete v.minutes; }
+  if ("reps_min" in v) { // like the server: one of the two fills the other, the smaller first
+    let lo = v.reps_min ?? v.reps_max, hi = v.reps_max ?? v.reps_min;
+    if (lo != null && lo > hi) [lo, hi] = [hi, lo];
+    Object.assign(v, { reps_min: lo, reps_max: hi });
+  }
+  Object.assign(x, v, { rest_s: gymParamRest });
+  closeSheet();
+  gymEdChanged();
+}
+
+function gymPickOpen(day) {
+  gymPick = { day, q: "", muscle: "", list: null, error: "" };
+  openSheet(`<div class="row between"><h2>Добавить упражнение</h2><button class="ghost" data-close aria-label="Закрыть">${ICONS.close}</button></div>
+    <span class="search-field">${ICONS.search}<input id="gpk-q" type="search" placeholder="Найти упражнение" aria-label="Найти упражнение" autocomplete="off" enterkeyhint="search"></span>
+    <div class="gym-chips">${[["", "Все"], ...MUSCLES.map((m) => [m, m])].map(([v, l]) => `<button class="chip-btn ${v ? "" : "on"}" data-gpk-muscle="${esc(v)}">${esc(l)}</button>`).join("")}</div>
+    <div id="gpk-list">${gymExListHtml(gymPick, "data-gpk", ICONS.plus)}</div>`);
+  gymPickLoad("");
+}
+
+function gymPickLoad(q) {
+  clearTimeout(gymPickTimer);
+  const pick = gymPick;
+  gymPickTimer = setTimeout(async () => {
+    try {
+      const found = await api(`/api/exercises?q=${encodeURIComponent(q)}`);
+      if (gymPick !== pick || pick.q !== q) return;
+      Object.assign(pick, { list: found, error: "" });
+    } catch (err) {
+      if (gymPick !== pick || pick.q !== q) return;
+      if (err.status === 401) { closeSheet(); return renderAuth(); }
+      pick.error = gymFail(err, "список");
+    }
+    gymPickPaint();
+  }, q ? 250 : 0);
+}
+
+function gymPickPaint() {
+  const box = document.getElementById("gpk-list");
+  if (box && gymPick) box.innerHTML = gymExListHtml(gymPick, "data-gpk", ICONS.plus);
+}
+
+function gymPickAdd(id) {
+  const e = gymPick?.list?.find((x) => x.id === id), day = gymEd?.days[gymPick?.day];
+  if (!e || !day) return;
+  if (day.exercises.length >= GYM_MAX_EX) return toast(`В дне не больше ${GYM_MAX_EX} упражнений`);
+  day.exercises.push(gymEdItem(e));
+  gymEd.bad = gymEd.bad.filter((i) => i !== gymPick.day);
+  gymEdChanged();
+  gymEdParams(gymPick.day, day.exercises.length - 1); // its targets next, the defaults filled in
+}
+
+// ---- clicks of «Программы» on the screen; true when the click was ours ----
+
+function gymPgClick(t) {
+  const on = (sel) => t.closest(sel);
+  if (on("[data-gpl-new]")) { gymPgNewSheet(); return true; }
+  if (on("[data-gpl-hand]")) { gymEdOpen(null, "list"); return true; }
+  if (on("[data-gpl-coach]")) { openCoachWith("Хочу составить программу тренировок", true); return true; }
+  const open = on("[data-gpl-open]");
+  if (open) { gymPgOpen(Number(open.dataset.gplOpen)); return true; }
+  if (on("[data-gpl-back]")) { gymPgUp(); return true; }
+  if (on("[data-gpl-activate]")) { gymPgActivate(on("button")); return true; }
+  if (on("[data-gpl-edit]")) { if (state.gymPg.prog) gymEdOpen(state.gymPg.prog, "prog"); return true; }
+  if (on("[data-gpl-delete]")) { gymPgDelete(on("button")); return true; }
+  if (!gymEd || state.gymPg?.level !== "edit") return false;
+  if (on("[data-ged-back]")) { gymEdLeave(false); return true; }
+  if (on("[data-ged-cancel]")) { gymEdLeave(true); return true; }
+  if (on("[data-ged-save]")) { gymEdSave(on("button")); return true; }
+  if (on("[data-ged-add-day]")) { gymEdAddDay(); return true; }
+  const b = on("[data-ged-day-move], [data-ged-day-del], [data-ged-ex-move], [data-ged-ex-del], [data-ged-ex], [data-ged-add-ex]");
+  if (!b) return false;
+  const d = b.dataset;
+  if (d.gedDayMove) { const [i, by] = d.gedDayMove.split(":").map(Number); gymSwap(gymEd.days, i, by); gymEd.bad = []; gymEdChanged(); }
+  else if (d.gedDayDel) gymEdDelDay(Number(d.gedDayDel));
+  else if (d.gedExMove) { const [i, j, by] = d.gedExMove.split(":").map(Number); gymSwap(gymEd.days[i].exercises, j, by); gymEdChanged(); }
+  else if (d.gedExDel) { const [i, j] = d.gedExDel.split(":").map(Number); gymEd.days[i].exercises.splice(j, 1); gymEdChanged(); }
+  else if (d.gedEx) { const [i, j] = d.gedEx.split(":").map(Number); gymEdParams(i, j); }
+  else if (d.gedAddEx) gymPickOpen(Number(d.gedAddEx));
+  return true;
+}
+
+// While a name is typed the save bar steps aside, as on the workout screen.
+const gymEdTyping = () => document.documentElement.classList.toggle("ged-typing", !!document.activeElement?.closest?.("#ged"));
 
 // ---- events (on elements that exist before any script runs) ----
 
@@ -310,7 +788,7 @@ document.getElementById("app").addEventListener("click", (e) => {
   if (pday && wkProg) {
     const left = $(".wk-days")?.scrollLeft || 0; // the row stays where it was scrolled
     wkProg.day = Number(pday.dataset.wkDay);
-    $("#wk-prog").innerHTML = programCard({ today: state.gymTab === "today" });
+    $("#wk-prog").innerHTML = programCard();
     $(".wk-days").scrollLeft = left;
     return;
   }
@@ -318,7 +796,7 @@ document.getElementById("app").addEventListener("click", (e) => {
   if (pgo) return startWorkout({ program_day_id: Number(pgo.dataset.wkDayStart) }, pgo);
   if (t.closest("[data-wk-prog-new]")) return openCoachWith("Хочу составить программу тренировок", true);
   if (t.closest("[data-wk-prog-edit]")) return openCoachWith("Хочу поменять программу: ", false);
-  if (t.closest("[data-wk-prog-stop]")) return stopProgram(t.closest("button"));
+  if (gymPgClick(t)) return;
   const rep = t.closest("[data-wk-repeat]");
   if (rep) return startWorkout({ repeat_of: Number(rep.dataset.wkRepeat) }, rep);
   const mus = t.closest("[data-gmuscle]");
@@ -336,16 +814,87 @@ document.getElementById("app").addEventListener("click", (e) => {
 
 // The sheet is shared: app.js has its own listeners on it, this one answers only its own attributes.
 document.getElementById("sheet-body").addEventListener("click", (e) => {
-  const b = e.target.closest("[data-ex-card]");
-  if (b) openExerciseCard(Number(b.dataset.exCard), b.dataset.exName, b.dataset.exMeasure);
+  const t = e.target;
+  const b = t.closest("[data-ex-card]");
+  if (b) return openExerciseCard(Number(b.dataset.exCard), b.dataset.exName, b.dataset.exMeasure);
+  if (state.view !== "training") return;
+  if (t.closest("[data-gpl-hand]")) { closeSheet(); return gymEdOpen(null, "list"); }
+  if (t.closest("[data-gpl-coach]")) return openCoachWith("Хочу составить программу тренировок", true);
+  if (gymEdPending && t.closest("[data-ged-resume], [data-ged-fresh]")) {
+    const { fresh, saved, from } = gymEdPending;
+    gymEdPending = null;
+    closeSheet();
+    if (t.closest("[data-ged-fresh]")) { gymEdDropDraft(fresh.id); return gymEdStart(fresh, from); }
+    return gymEdStart({ ...saved.ed, id: fresh.id, base: fresh.base }, from);
+  }
+  if (!gymEd) return;
+  const rest = t.closest("[data-ged-rest]");
+  if (rest) {
+    gymParamRest = Number(rest.dataset.gedRest);
+    for (const x of sheetBody.querySelectorAll("[data-ged-rest]")) x.classList.toggle("on", x === rest);
+    return;
+  }
+  const ok = t.closest("[data-ged-params-ok]");
+  if (ok) { const [i, j] = ok.dataset.gedParamsOk.split(":").map(Number); return gymEdParamsApply(i, j); }
+  const mus = t.closest("[data-gpk-muscle]");
+  if (mus && gymPick) {
+    gymPick.muscle = mus.dataset.gpkMuscle;
+    for (const x of sheetBody.querySelectorAll("[data-gpk-muscle]")) x.classList.toggle("on", x === mus);
+    return gymPickPaint();
+  }
+  const pick = t.closest("[data-gpk]");
+  if (pick) gymPickAdd(Number(pick.dataset.gpk));
+});
+
+document.getElementById("sheet-body").addEventListener("input", (e) => {
+  if (e.target.id !== "gpk-q" || !gymPick) return;
+  const q = e.target.value.trim();
+  if (q === gymPick.q) return;
+  Object.assign(gymPick, { q, error: "" });
+  gymPickLoad(q);
+});
+
+// Enter in a parameters field: the same as «Готово».
+document.getElementById("sheet-body").addEventListener("keydown", (e) => {
+  if (e.key !== "Enter" || !e.target.matches("[data-gp]")) return;
+  e.preventDefault();
+  document.querySelector("[data-ged-params-ok]")?.click();
 });
 
 document.getElementById("app").addEventListener("input", (e) => {
-  if (e.target.id !== "gex-q" || state.view !== "training" || !state.gymEx) return;
+  if (state.view !== "training") return;
+  if (gymEd && state.gymPg?.level === "edit") {
+    const t = e.target;
+    if (t.id === "ged-name") gymEd.name = t.value;
+    else if (t.dataset.gedDayName != null) gymEd.days[Number(t.dataset.gedDayName)].name = t.value;
+    else return;
+    return gymEdStash();
+  }
+  if (e.target.id !== "gex-q" || !state.gymEx) return;
   const q = e.target.value.trim();
   if (q === state.gymEx.q) return;
   Object.assign(state.gymEx, { q, error: "" });
   gymExLoad(q);
+});
+
+document.getElementById("app").addEventListener("focusin", gymEdTyping);
+document.getElementById("app").addEventListener("focusout", () => setTimeout(gymEdTyping, 0));
+document.getElementById("app").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && e.target.matches("#ged input")) { e.preventDefault(); e.target.blur(); }
+});
+
+// «Программы»' levels follow the history: Back (the system one too) goes one level up. Registered
+// before the listener below and app.js's, so it sees the view as it was before any of them ran.
+window.addEventListener("popstate", () => {
+  if (state.view !== "training" || location.hash !== "#training" || !state.trainingTab || !state.gymPg) return;
+  let to = gymPgFromHistory();
+  if (to.level === "edit" && !(gymEd && gymEdKey(gymEd.id) === gymEdKey(to.id))) {
+    to = to.id ? { level: "prog", id: to.id } : { level: "list", id: null }; // the editor is gone: its program instead
+  }
+  if (!sheet.hidden) closeSheet();
+  if (state.gymPg.level === "edit" && to.level !== "edit" && gymEdDirty()) toast("Черновик сохранён — продолжишь, когда снова откроешь редактор");
+  if (to.level === "list" && state.gymTab !== "programs") return void Object.assign(state.gymPg, { level: "list", id: null });
+  gymPgShow(to.level, to.id);
 });
 
 // Back from the profile or another tab's entry onto #training.

@@ -322,7 +322,7 @@ class WorkoutSet(Base):
 
 
 class Program(Base):
-    """A training program made with the coach: days of exercises with targets.
+    """A training program, made with the coach or by hand: days of exercises with targets.
     At most one active per user (checked in code); a replaced or stopped one is archived, not deleted.
     goal: in words — aim, days a week, equipment, limits — as the coach wrote it."""
 
@@ -335,6 +335,8 @@ class Program(Base):
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     archived_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # Deleted from the library by the user: kept, since workouts point at its days.
+    hidden: Mapped[bool] = mapped_column(Boolean, default=False)
 
     days: Mapped[list["ProgramDay"]] = relationship(
         back_populates="program", cascade="all, delete-orphan", order_by="(ProgramDay.position, ProgramDay.id)"

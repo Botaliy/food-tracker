@@ -105,3 +105,56 @@ button.ex-row.gym-ex { display: flex; align-items: center; gap: 8px; min-height:
 .exc-guide ul.exc-mistakes { margin: 4px 0 0; padding: 0; list-style: none; }
 .exc-guide .exc-mistakes li { counter-increment: none; font-size: 14px; color: var(--text); }
 .exc-guide .exc-mistakes li::before { content: ""; width: 6px; height: 6px; margin: 7px 9px 0; background: var(--over); }
+
+/* «Программы»: the library, one program, the editor */
+button.gpl-new { display: flex; justify-content: center; margin-bottom: 12px; }
+button.gpl-card { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 64px; padding: 14px 12px 14px 16px; text-align: left; border-color: transparent; }
+button.gpl-card.on { border-color: var(--accent); }
+.gpl-card .grow > * { display: block; }
+.gpl-card .grow .small { margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gpl-card .ic { width: 18px; height: 18px; }
+.gpl-badge {
+  flex: none; display: inline-block; padding: 4px 10px; border-radius: 99px;
+  background: var(--accent); color: var(--on-accent); font-size: 12px; font-weight: 750; letter-spacing: .2px;
+}
+.gpl-meta { display: flex; align-items: center; gap: 10px; margin: -6px 4px 10px; }
+.gpl-goal { margin: 0 4px 12px; }
+.gpl-day button.block { margin-bottom: 8px; }
+.gpl-actions { display: grid; gap: 8px; margin: 4px 0 16px; }
+button.link.gpl-delete { justify-self: center; color: var(--danger); }
+.gpl-choices { display: grid; gap: 8px; margin-top: 12px; }
+.gpl-choices button { display: flex; justify-content: center; min-height: 52px; }
+
+/* the editor: days as cards, an exercise per row with its arrows, the save bar at the bottom */
+input.ged-name { font-size: 18px; font-weight: 650; margin-bottom: 12px; }
+.ged-day { padding: 10px 10px 12px; }
+.ged-day.bad { border-color: var(--danger); }
+.ged-day-head { display: flex; align-items: center; gap: 0; }
+input.ged-day-name { flex: 1; min-width: 0; font-size: 17px; font-weight: 700; padding: 9px 10px; margin-right: 2px; }
+.ged-down .ic { transform: rotate(180deg); }
+.ged-warn { color: var(--danger); margin: 6px 4px 0; }
+.ged-ex { display: flex; align-items: center; border-bottom: 1px solid var(--line); }
+button.ged-ex-main { flex: 1; min-width: 0; display: flex; min-height: 56px; padding: 8px 4px; text-align: left; background: transparent; border: none; border-radius: 10px; }
+.ged-ex-main .grow > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ged-ex-main .grow .small { margin-top: 2px; }
+.ged-ex .ghost { min-width: 40px; padding: 6px 4px; }
+.ged-day button.ged-add { display: flex; justify-content: center; margin-top: 10px; min-height: 48px; }
+button.ged-add-day { display: flex; justify-content: center; min-height: 52px; }
+.ged-space { height: 140px; }
+.ged-bar {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; max-width: 560px; margin: 0 auto;
+  display: flex; flex-direction: column; align-items: stretch;
+  padding: 8px 16px calc(env(safe-area-inset-bottom) + 6px);
+  background: color-mix(in srgb, var(--bg) 92%, transparent);
+  backdrop-filter: saturate(1.6) blur(18px); -webkit-backdrop-filter: saturate(1.6) blur(18px);
+  border-top: 1px solid var(--line);
+}
+.ged-bar .primary { min-height: 56px; font-size: 18px; border-radius: 16px; }
+.ged-bar .link { align-self: center; min-height: 44px; color: var(--muted); }
+html.ged-typing .ged-bar { display: none; }
+
+/* an exercise's targets (a sheet) */
+.ged-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+label.ged-f span { display: block; margin-bottom: 4px; }
+label.ged-f input { font-size: 18px; font-weight: 650; color: var(--text); min-height: 48px; }
+button.ged-ok { margin-top: 16px; min-height: 52px; }

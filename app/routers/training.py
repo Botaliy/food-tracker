@@ -18,7 +18,7 @@ from app import auth, diary, exercise_catalog, idempotency
 from app import training as tr
 from app.database import get_db
 from app.exercise_guides import guide
-from app.models import Exercise, Measurement, ProgramDay, User, Workout, WorkoutExercise, WorkoutSet, utcnow
+from app.models import Exercise, Measurement, Program, ProgramDay, User, Workout, WorkoutExercise, WorkoutSet, utcnow
 from app.routers.api import _utc_iso, _workout_dict
 
 router = APIRouter(prefix="/api")
@@ -313,6 +313,66 @@ def get_program(user: User = Depends(auth.current_user), db: Session = Depends(g
 def stop_program(user: User = Depends(auth.current_user), db: Session = Depends(get_db)):
     """Archived, not deleted: its workouts keep their day. None active is fine too."""
     tr.archive_active(db, user.id)
+    db.commit()
+    return {"ok": True}
+
+
+# ---------- the program library and the manual editor ----------
+
+def _own_program(db: Session, user: User, program_id: int) -> Program:
+    p = db.get(Program, program_id)
+    if p is None or p.user_id != user.id or p.hidden:
+        raise HTTPException(status_code=404, detail="Программа не найдена")
+    return p
+
+
+def _saved(db: Session, user: User, p: Program | None, body: tr.ProgramEditIn) -> dict:
+    try:
+        p = tr.save_edited_program(db, user, p, body)
+    except tr.ProgramEditError as err:
+        raise HTTPException(status_code=422, detail=str(err)) from None
+    db.commit()
+    return tr.program_dict(db, user.id, p)
+
+
+@router.get("/programs")
+def list_programs(user: User = Depends(auth.current_user), db: Session = Depends(get_db)):
+    """The library: the active program first, then the others newest first, old coach versions folded."""
+    return [{"id": p.id, "name": p.name, "goal": p.goal, "active": p.active, "created_at": p.created_at.isoformat(),
+             "days": [{"id": d.id, "name": d.name, "exercises": len(d.exercises)} for d in p.days]}
+            for p in tr.listed_programs(db, user.id)]
+
+
+@router.get("/programs/{program_id}")
+def get_program_by_id(program_id: int, user: User = Depends(auth.current_user), db: Session = Depends(get_db)):
+    return tr.program_dict(db, user.id, _own_program(db, user, program_id))
+
+
+@router.post("/programs")
+def create_program(body: tr.ProgramEditIn, user: User = Depends(auth.current_user), db: Session = Depends(get_db)):
+    """Made by hand: becomes active only when none is."""
+    return _saved(db, user, None, body)
+
+
+@router.put("/programs/{program_id}")
+def edit_program(program_id: int, body: tr.ProgramEditIn, user: User = Depends(auth.current_user),
+                 db: Session = Depends(get_db)):
+    """Edited in place: the days sent with their id keep it, so the next day and «был …» stay."""
+    return _saved(db, user, _own_program(db, user, program_id), body)
+
+
+@router.post("/programs/{program_id}/activate")
+def activate_program(program_id: int, user: User = Depends(auth.current_user), db: Session = Depends(get_db)):
+    p = _own_program(db, user, program_id)
+    tr.activate_program(db, user.id, p)
+    db.commit()
+    return tr.program_dict(db, user.id, p)
+
+
+@router.delete("/programs/{program_id}")
+def delete_program(program_id: int, user: User = Depends(auth.current_user), db: Session = Depends(get_db)):
+    """Hidden, not deleted: the workouts done by it keep their day."""
+    tr.hide_program(_own_program(db, user, program_id))
     db.commit()
     return {"ok": True}
 

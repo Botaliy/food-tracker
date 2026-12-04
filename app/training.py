@@ -120,14 +120,10 @@ def _clean(v, limit: int):
     return " ".join(v.split())[:limit] if isinstance(v, str) else v
 
 
-class PlanExerciseIn(BaseModel):
-    """One exercise as the coach sends it: by name, matched (or created) only when the card is accepted.
-    The tool is strict, so «not applicable» comes as 0 or ""; stored as None."""
+class TargetsIn(BaseModel):
+    """An exercise's targets in a program or a planned workout, from the coach or the editor.
+    The coach's tool is strict, so «not applicable» comes as 0 or ""; stored as None."""
 
-    name: str = Field(min_length=1, max_length=80)
-    muscle: Literal[exercise_catalog.MUSCLES]
-    equipment: Literal[exercise_catalog.EQUIPMENT]
-    measure: Literal[exercise_catalog.MEASURES]
     sets: int = Field(ge=1, le=10)
     reps_min: int | None = Field(None, ge=0, le=100)
     reps_max: int | None = Field(None, ge=0, le=100)
@@ -136,11 +132,6 @@ class PlanExerciseIn(BaseModel):
     distance_km: float | None = Field(None, ge=0, le=200)
     rest_s: int | None = Field(None, ge=0, le=600)
     note: str = ""
-
-    @field_validator("name", mode="before")
-    @classmethod
-    def _name(cls, v):
-        return _clean(v, 80)
 
     @field_validator("note", mode="before")
     @classmethod
@@ -163,20 +154,49 @@ class PlanExerciseIn(BaseModel):
         return self
 
 
-class PlanDayIn(BaseModel):
-    name: str = Field("", max_length=60)
-    exercises: list[PlanExerciseIn] = Field(min_length=1, max_length=15)
+class PlanExerciseIn(TargetsIn):
+    """One exercise as the coach sends it: by name, matched (or created) only when the card is accepted."""
+
+    name: str = Field(min_length=1, max_length=80)
+    muscle: Literal[exercise_catalog.MUSCLES]
+    equipment: Literal[exercise_catalog.EQUIPMENT]
+    measure: Literal[exercise_catalog.MEASURES]
 
     @field_validator("name", mode="before")
     @classmethod
     def _name(cls, v):
-        return _clean(v, 60)
+        return _clean(v, 80)
 
 
-class ProgramIn(BaseModel):
+class EditExerciseIn(TargetsIn):
+    """One exercise as the editor sends it: an exercise the user sees, by id."""
+
+    exercise_id: int
+
+
+class _DayIn(BaseModel):
+    name: str = Field("", max_length=60)
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def _name(cls, v):
+        return _clean(v, 60) if v is not None else ""
+
+
+class PlanDayIn(_DayIn):
+    exercises: list[PlanExerciseIn] = Field(min_length=1, max_length=15)
+
+
+class EditDayIn(_DayIn):
+    id: int | None = None  # a day of the program being edited; none: a new day
+    exercises: list[EditExerciseIn] = Field(min_length=1, max_length=15)
+
+
+class _ProgramIn(BaseModel):
+    """Name, goal and the days' default names; the subclass says what a day is."""
+
     name: str = Field(min_length=1, max_length=60)
     goal: str = ""
-    days: list[PlanDayIn] = Field(min_length=1, max_length=7)
 
     @field_validator("name", mode="before")
     @classmethod
@@ -193,6 +213,22 @@ class ProgramIn(BaseModel):
         for i, d in enumerate(self.days, 1):
             d.name = d.name or f"День {i}"
         return self
+
+
+class ProgramIn(_ProgramIn):
+    days: list[PlanDayIn] = Field(min_length=1, max_length=7)
+
+
+class ProgramEditIn(_ProgramIn):
+    days: list[EditDayIn] = Field(min_length=1, max_length=7)
+
+    @field_validator("days")
+    @classmethod
+    def _distinct_ids(cls, v):
+        ids = [d.id for d in v if d.id is not None]
+        if len(ids) != len(set(ids)):
+            raise ValueError("a day is sent twice")
+        return v
 
 
 class PlannedWorkoutIn(BaseModel):
@@ -281,6 +317,14 @@ def last_done(db: Session, user_id: int, program: Program) -> dict:
                            .group_by(Workout.program_day_id)).all()) if ids else {}
 
 
+def _program_exercise(e: Exercise, position: int, item: dict) -> ProgramExercise:
+    return ProgramExercise(
+        exercise=e, position=position, sets=item["sets"], reps_min=item["reps_min"], reps_max=item["reps_max"],
+        weight_kg=item["weight_kg"] if e.measure == "weight_reps" else None, seconds=item["seconds"],
+        distance_km=item["distance_km"], rest_s=item["rest_s"] if item["rest_s"] is not None else DEFAULT_REST_S,
+        note=item["note"] or None)
+
+
 def create_program(db: Session, user: User, payload: dict) -> Program:
     """The accepted save_program card: the active program is archived, this one becomes active. No commit."""
     archive_active(db, user.id)
@@ -289,15 +333,85 @@ def create_program(db: Session, user: User, payload: dict) -> Program:
     for i, d in enumerate(payload["days"]):
         day = ProgramDay(position=i, name=d["name"])
         for j, item in enumerate(d["exercises"]):
-            e = resolve_exercise(db, user, item, known)
-            day.exercises.append(ProgramExercise(
-                exercise=e, position=j, sets=item["sets"], reps_min=item["reps_min"], reps_max=item["reps_max"],
-                weight_kg=item["weight_kg"] if e.measure == "weight_reps" else None, seconds=item["seconds"],
-                distance_km=item["distance_km"], rest_s=item["rest_s"] if item["rest_s"] is not None else DEFAULT_REST_S,
-                note=item["note"] or None))
+            day.exercises.append(_program_exercise(resolve_exercise(db, user, item, known), j, item))
         p.days.append(day)
     db.add(p)
     return p
+
+
+class ProgramEditError(ValueError):
+    """The editor sent a day or an exercise the user may not use."""
+
+
+def save_edited_program(db: Session, user: User, program: Program | None, payload: ProgramEditIn) -> Program:
+    """The manual editor. None: a new program, active only if none is. Else edited in place: days are
+    matched by id and keep it (so last_done and the next day survive), the ones not sent go, the ones
+    without an id are added; a day's exercises are made anew in order. No commit."""
+    ids = {x.exercise_id for d in payload.days for x in d.exercises}
+    found = {e.id: e for e in db.scalars(select(Exercise).where(Exercise.id.in_(ids), visible(user.id)))}
+    if ids - found.keys():
+        raise ProgramEditError("Упражнение не найдено")
+    by_id = {d.id: d for d in program.days} if program is not None else {}
+    if any(d.id is not None and d.id not in by_id for d in payload.days):
+        raise ProgramEditError("Такого дня нет в этой программе")
+    if program is None:
+        program = Program(user_id=user.id, name=payload.name, goal=payload.goal,
+                          active=active_program(db, user.id) is None)
+        db.add(program)
+    sent = {d.id for d in payload.days if d.id is not None}
+    for day in [d for d in program.days if d.id not in sent]:
+        program.days.remove(day)  # a workout done on it keeps going, with no day (ON DELETE SET NULL)
+    program.name, program.goal = payload.name, payload.goal
+    for i, d in enumerate(payload.days):
+        day = by_id.get(d.id) if d.id is not None else None
+        if day is None:
+            day = ProgramDay()
+            program.days.append(day)
+        day.name, day.position = d.name, i
+        day.exercises.clear()
+        day.exercises.extend(_program_exercise(found[x.exercise_id], j, x.model_dump()) for j, x in enumerate(d.exercises))
+    return program
+
+
+def library(programs) -> list:
+    """What the program library shows, the active one first, then the rest newest first. The coach
+    makes a new program on every change and archives the old one, so old versions pile up under one
+    name: of the archived ones (hidden too) only the newest per name counts, and it is shown when it
+    is not hidden and not named like the active program. One never archived was made by hand and
+    never replaced: it is shown whatever its name."""
+    by_new = sorted(programs, key=lambda p: (_get(p, "created_at"), _get(p, "id")), reverse=True)
+    active = next((p for p in by_new if _get(p, "active")), None)
+    seen = {norm(_get(active, "name"))} if active is not None else set()
+    rest = []
+    for p in by_new:
+        if _get(p, "active"):
+            continue
+        if _get(p, "archived_at") is not None:
+            key = norm(_get(p, "name"))
+            if key in seen:
+                continue
+            seen.add(key)
+        if not _get(p, "hidden"):
+            rest.append(p)
+    return ([active] if active is not None else []) + rest
+
+
+def listed_programs(db: Session, user_id: int) -> list[Program]:
+    return library(db.scalars(select(Program).where(Program.user_id == user_id)
+                              .options(selectinload(Program.days).selectinload(ProgramDay.exercises))).all())
+
+
+def activate_program(db: Session, user_id: int, p: Program) -> None:
+    """The one active program: the one active now is archived. No commit."""
+    archive_active(db, user_id)
+    p.active, p.archived_at, p.hidden = True, None, False
+
+
+def hide_program(p: Program) -> None:
+    """Deleted from the library: hidden, not deleted, since workouts point at its days. No commit."""
+    if p.active:
+        p.active, p.archived_at = False, utcnow()
+    p.hidden = True
 
 
 def current_workout(db: Session, user_id: int) -> Workout | None:
@@ -350,7 +464,7 @@ def program_dict(db: Session, user_id: int, p: Program) -> dict:
     nxt = next_day(p, last_program_day_id(db, user_id, p))
     done = last_done(db, user_id, p)
     return {
-        "id": p.id, "name": p.name, "goal": p.goal, "created_at": p.created_at.isoformat(),
+        "id": p.id, "name": p.name, "goal": p.goal, "created_at": p.created_at.isoformat(), "active": p.active,
         "next_day_id": nxt.id if nxt else None,
         "days": [{"id": d.id, "name": d.name, "position": d.position,
                   "last_done": done[d.id].isoformat() if d.id in done else None,
