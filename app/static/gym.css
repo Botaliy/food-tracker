@@ -151,6 +151,7 @@ button.ex-row.gym-ex { display: flex; align-items: center; gap: 8px; min-height:
 .exc-photos img { display: block; width: 100%; height: auto; aspect-ratio: 3 / 2; object-fit: cover; filter: grayscale(1) contrast(1.08) brightness(.92); }
 .exc-photos figure:only-child { grid-column: 1 / -1; }
 .exc-photos figcaption { position: absolute; left: 8px; bottom: 8px; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; background: var(--accent); color: var(--on-accent); }
+button.exc-coach, button.gst-coach { display: flex; justify-content: center; margin-top: 16px; }
 .exc-count { margin: 8px 4px 0; }
 .exc-none { margin: 8px 4px; }
 .exc-muscles { margin: 0 0 4px; }

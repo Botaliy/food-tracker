@@ -440,9 +440,29 @@ def test_snapshot_program_and_recent_workouts(client, db, admin):
     assert (recent["date"], recent["kind"], recent["program_day"]) == (today, "День A", "День A")
     assert recent["exercises"] == [{"name": "Жим штанги лёжа", "sets": "60×12, 60×12, 60×12", "target": "3×8–12 · 60 кг"}]
 
-    client.post("/api/workouts", json={"program_day_id": b})
+    assert "current_workout" not in t and t["progress"] == []  # one session of an exercise is not progress yet
+
+    w = client.post("/api/workouts", json={"program_day_id": b}).json()
+    put_set(client, w, w["exercises"][0]["id"], weight_kg=80, reps=5)
     db.expire_all()
-    assert len(coach.snapshot(db, admin)["training"]["recent_workouts"]) == 1
+    t = coach.snapshot(db, admin)["training"]
+    assert len(t["recent_workouts"]) == 1
+    # The workout going on: the plan and what is done so far.
+    assert t["current_workout"]["program_day"] == "День B" and t["current_workout"]["kind"] == "День B"
+    assert t["current_workout"]["exercises"] == [
+        {"name": "Приседания со штангой", "target": "3×5–8 · 80 кг", "sets_done": "80×5"},
+        {"name": "Планка", "target": "3×0:45"}]
+
+
+def test_snapshot_progress_of_an_exercise_done_twice(client, db, admin):
+    for kg in (60, 65):
+        w = start(client, "Жим штанги лёжа")
+        put_set(client, w, w["exercises"][0]["id"], weight_kg=kg, reps=10)
+        finish(client, w)
+    db.expire_all()
+    [p] = coach.snapshot(db, admin)["training"]["progress"]
+    assert (p["name"], p["sessions"], p["unit"]) == ("Жим штанги лёжа", 2, "кг")
+    assert p["first"] < p["last"] and p["last_date"] == _local_today().isoformat()
 
 
 # ---------- the history line and the prompt ----------

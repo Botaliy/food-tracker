@@ -597,6 +597,26 @@ def coach_recent_workouts(db: Session, user: User) -> list[dict]:
             for w in rows]
 
 
+def coach_current_workout(db: Session, user: User) -> dict | None:
+    """The workout going on now: what is planned and the sets done so far."""
+    w = current_workout(db, user.id)
+    if w is None:
+        return None
+    day = db.get(ProgramDay, w.program_day_id) if w.program_day_id else None
+    return {"kind": w.kind, "started": w.started, "program_day": day.name if day else None,
+            "exercises": [_compact({"name": we.exercise.name, "target": _we_target(we),
+                                    "sets_done": ", ".join(set_text(we.exercise.measure, s) for s in we.sets) or None,
+                                    "skipped": True if we.skipped else None})
+                          for we in w.exercises]}
+
+
+def coach_progress(db: Session, user: User) -> list[dict]:
+    """The exercises done at least twice in 90 days: the first and the last session's value
+    (training_summary; for weights, the estimated one-rep maximum)."""
+    return [{"name": e["name"], "sessions": e["sessions"], "first": e["first"], "last": e["last"], "unit": e["unit"],
+             "last_date": e["last_date"]} for e in training_summary(db, user)["exercises"]]
+
+
 # ---------- progress: one exercise over time, and the weeks ----------
 
 HISTORY_SESSIONS = 40

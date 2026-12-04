@@ -25,7 +25,7 @@ function gymTop(title, subtitle = "") {
 // The coach opened from the mode: the same header, the way back to «Тренировки» in place of the exit.
 function gymCoachTop(subtitle, buttons = "") {
   return `<header class="top gym-head">
-    <div class="gym-head-row"><button class="gym-exit" data-gym-back aria-label="Назад в тренировки">${ICONS.left}<span>Тренировки</span></button>
+    <div class="gym-head-row"><button class="gym-exit" data-gym-back aria-label="${state.coachBack === "workout" ? "Назад к тренировке" : "Назад в тренировки"}">${ICONS.left}<span>${state.coachBack === "workout" ? "К тренировке" : "Тренировки"}</span></button>
       <span class="row tight">${buttons}${profileButton()}</span></div>
     <h1>Коуч</h1>${subtitle ? `<div class="muted small">${esc(subtitle)}</div>` : ""}
   </header>`;
@@ -143,7 +143,8 @@ function renderTraining() {
       ${sum.status === "rejected" ? `<h3 class="sub">Рост в упражнениях</h3>${gymFailed(sum)}` : stats ? gstGrowth(state.training) : trainingCard(state.training)}
       ${meas.status === "rejected" ? `<h3 class="sub">Замеры</h3>${gymFailed(meas)}` : measuresCard(state.measures)}
       ${last.status === "rejected" ? `<h3 class="sub">Последние тренировки</h3>${gymFailed(last)}`
-        : list.length ? `<h3 class="sub">Последние тренировки</h3>${gymRecent(list)}` : ""}`;
+        : list.length ? `<h3 class="sub">Последние тренировки</h3>${gymRecent(list)}` : ""}
+      ${empty ? "" : `<button class="block with-ico gst-coach" data-gst-coach>${ICONS.chat}<span>Разобрать прогресс с коучем</span></button>`}`;
   } else {
     // Nothing yet: how it works instead of empty blocks. Only when every answer says so.
     const fresh = prog.status === "fulfilled" && !prog.value && last.status === "fulfilled" && !list.length && sum.status === "fulfilled" && !total;
@@ -407,7 +408,8 @@ function openExerciseCard(id, name, measure) {
     <p class="muted small exc-meta" id="exc-meta"></p>
     <div id="exc-main"><div class="exc-tiles"><div class="skeleton"></div><div class="skeleton"></div></div><div class="skeleton"></div></div>
     <h3 class="sub">История</h3>
-    <div id="exc-hist"><div class="skeleton"></div></div>`);
+    <div id="exc-hist"><div class="skeleton"></div></div>
+    <button class="block with-ico exc-coach" data-exc-coach="${esc(name)}">${ICONS.chat}<span>Обсудить с коучем</span></button>`);
   const paint = (sel, html) => { const box = $(sel); if (box && seq === excSeq) box.innerHTML = html; };
   const auth = () => { if (seq === excSeq) closeSheet(); renderAuth(); };
   const fail = (err, what) => `<p class="muted small wk-fail">${esc(err.status === 0 ? `Нет сети — ${what} появится, когда будет связь` : err.message)}</p>`;
@@ -1007,7 +1009,10 @@ document.getElementById("tabbar").addEventListener("click", (e) => {
 
 // «← Тренировки» above the coach opened from the mode: back to the sub-tab it was opened from.
 document.getElementById("app").addEventListener("click", (e) => {
-  if (state.view === "coach" && state.coachGym && e.target.closest("[data-gym-back]")) loadTraining(state.gymTab);
+  if (state.view !== "coach" || !state.coachGym || !e.target.closest("[data-gym-back]")) return;
+  // Opened from the workout that is still going on: back to its screen.
+  if (state.coachBack === "workout" && currentWorkoutInfo()) return openWorkoutScreen();
+  loadTraining(state.gymTab);
 });
 
 // The program's day chips, its buttons, the quick starts, the sub-tabs' own controls.
@@ -1031,6 +1036,7 @@ document.getElementById("app").addEventListener("click", (e) => {
   }
   if (t.closest("[data-wk-new]")) return startWorkout({}, t.closest("button"));
   if (t.closest("[data-wk-coach-today]")) return openCoachWith("Дай тренировку на сегодня", true);
+  if (t.closest("[data-gst-coach]")) return openCoachWith("Разбери мой прогресс в тренировках: что растёт, что стоит на месте и что поменять", true);
   const pday = t.closest("[data-wk-day]");
   if (pday && wkProg) {
     const left = $(".wk-days")?.scrollLeft || 0; // the row stays where it was scrolled
@@ -1062,6 +1068,8 @@ document.getElementById("app").addEventListener("click", (e) => {
 // The sheet is shared: app.js has its own listeners on it, this one answers only its own attributes.
 document.getElementById("sheet-body").addEventListener("click", (e) => {
   const t = e.target;
+  const ask = t.closest("[data-exc-coach]"); // under an exercise's card
+  if (ask) return openCoachWith(`Разбери упражнение «${ask.dataset.excCoach}»: техника, мой прогресс и что поменять`, true);
   const b = t.closest("[data-ex-card]");
   if (b) return openExerciseCard(Number(b.dataset.exCard), b.dataset.exName, b.dataset.exMeasure);
   if (state.view !== "training") return;

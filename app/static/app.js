@@ -3609,6 +3609,7 @@ function renderWorkout() {
     ${wk.exercises.map((x) => exerciseCard(x, x === active)).join("")
       || `<div class="empty"><div class="empty-ico">${ICONS.dumbbell}</div><b>Пока без упражнений</b><p>Добавь первое — и начинай подход.</p></div>`}
     <button class="block with-ico wk-add-ex" data-act="wk-add-ex">${ICONS.plus}Добавить упражнение</button>
+    <button class="block with-ico wk-ask" data-act="wk-coach">${ICONS.chat}Спросить коуча по тренировке</button>
     ${active ? '<div class="wk-bar-space"></div>' : ""}
     ${workoutBar(active)}`;
   wkTyping();
@@ -3700,6 +3701,7 @@ app.addEventListener("click", (e) => {
   const busy = wkBusyWe();
   if (act === "wk-back") return wkExit();
   if (act === "wk-finish") return openWorkoutFinish();
+  if (act === "wk-coach") return openCoachWith("", false);
   if (act === "wk-add-ex") return openExercisePicker();
   if (act === "wk-rest-plus" || act === "wk-rest-minus") {
     const now = Date.now(), step = REST_STEP * 1000, total = wkUi.restTotal || Math.max(0, wkUi.restUntil - now);
@@ -3766,6 +3768,7 @@ const upMark = (step, tail = "") => `<span class="wk-up">↑ +${dec(step)} кг$
 // To the coach from a sheet or the «Тренировки» tab: a question sent at once (a new program, a workout review), or text left to finish typing.
 async function openCoachWith(text, send) {
   closeSheet();
+  if (state.view !== "coach") state.coachBack = state.view === "workout" ? "workout" : null; // where «назад» leads from the mode's coach
   await loadCoach(["training", "workout"].includes(state.view) || (state.view === "coach" && !!state.coachGym));
   if (state.view !== "coach") return;
   if (send) return sendCoach(text);

@@ -730,6 +730,7 @@ button.wk-finish { background: transparent; color: var(--text); font-weight: 600
 .wk-bar-space { height: 24px; }
 html.wk-typing .wk-bar { display: none; }
 button.wk-add-ex { display: flex; justify-content: center; margin-top: 4px; }
+button.wk-ask { display: flex; justify-content: center; margin-top: 8px; }
 button.wk-new { display: flex; justify-content: center; margin-bottom: 4px; }
 /* the «Тренировки» tab */
 .wk-steps ol { margin: 8px 0 2px; padding: 0; list-style: none; counter-reset: step; }
