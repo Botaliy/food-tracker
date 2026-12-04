@@ -202,3 +202,11 @@ html.ged-typing .ged-bar { display: none; }
 label.ged-f span { display: block; margin-bottom: 4px; }
 label.ged-f input { font-size: 18px; font-weight: 650; color: var(--text); min-height: 48px; }
 button.ged-ok { margin-top: 16px; min-height: 52px; }
+
+/* an exercise's name in a program: a tap opens its card */
+button.gym-exlink {
+  display: flex; align-items: center; gap: 2px; min-height: 44px; min-width: 0; padding: 0; background: none; border: 0; box-shadow: none;
+  color: var(--text); font: inherit; text-align: left;
+}
+.gym-exlink .ic { width: 16px; height: 16px; flex: none; color: var(--muted); }
+.wk-prog-list li:has(.gym-exlink) { align-items: center; padding: 0; }

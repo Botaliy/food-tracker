@@ -3959,7 +3959,7 @@ async function openWorkoutLog(id) {
     <div class="row between"><h2>${esc(w.kind)}</h2><button class="ghost" data-close aria-label="Закрыть">${ICONS.close}</button></div>
     <p class="muted small">${[shortDate(w.day), w.time, `${r0(w.minutes)} мин`, w.distance_km != null && `${gFmt(w.distance_km)} км`,
       w.kcal != null && `${fmtInt(w.kcal)} ккал`, w.avg_hr != null && `пульс ${r0(w.avg_hr)}`].filter(Boolean).join(" · ")}${w.source === "watch" ? ' <span class="badge">с часов</span>' : ""}</p>
-    ${w.exercises.map((x) => `<div class="wl-ex"><b>${esc(x.exercise.name)}</b>${x.skipped ? ' <span class="badge">пропущено</span>' : ""}
+    ${w.exercises.map((x) => `<div class="wl-ex"><b data-ex-card="${x.exercise.id}" data-ex-name="${esc(x.exercise.name)}" data-ex-measure="${x.exercise.measure}" role="button" tabindex="0">${esc(x.exercise.name)}</b>${x.skipped ? ' <span class="badge">пропущено</span>' : ""}
       ${x.sets.length ? `<div class="wk-sets">${x.sets.map((st, i) => `<button class="wk-set" data-log-set="${x.id}" data-key="${esc(st.client_key)}">
         <span class="muted">${i + 1}</span> ${setText(x.exercise.measure, st)}</button>`).join("")}</div>` : ""}</div>`).join("")}
     ${w.sets_count ? `<button class="block with-ico wk-sheet-btn" data-log-review>${ICONS.sparkle}Разобрать с коучем</button>` : ""}

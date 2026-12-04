@@ -27,8 +27,9 @@ function progTarget(pe) {
     target_weight_kg: pe.suggested?.weight_kg ?? pe.weight_kg, target_seconds: pe.seconds, target_distance_km: pe.distance_km });
 }
 
-// A program exercise's line: the name, the target, «↑ +2,5 кг» when the weight goes up today.
-const progItem = (pe) => `<li><span>${esc(pe.exercise.name)}</span>
+// A program exercise's line: the name (a tap opens its card: how to do it, the records), the target,
+// «↑ +2,5 кг» when the weight goes up today.
+const progItem = (pe) => `<li><button class="gym-exlink" data-ex-card="${pe.exercise.id}" data-ex-name="${esc(pe.exercise.name)}" data-ex-measure="${pe.exercise.measure}"><span>${esc(pe.exercise.name)}</span>${ICONS.right}</button>
   <span class="muted">${esc(progTarget(pe))}${pe.suggested?.reason === "up" ? ` ${upMark(pe.suggested.step)}` : ""}</span></li>`;
 
 // «Сегодня»: the picked day of the active program as the thing to do now.
@@ -921,6 +922,8 @@ document.getElementById("tabbar").addEventListener("click", (e) => {
 document.getElementById("app").addEventListener("click", (e) => {
   if (state.view !== "training") return;
   const t = e.target;
+  const card = t.closest("[data-ex-card]");
+  if (card) return openExerciseCard(Number(card.dataset.exCard), card.dataset.exName, card.dataset.exMeasure);
   if (t.closest("[data-gym-exit]")) { state.day = isoDate(new Date()); leaveScreenHash(); return loadDay(); }
   const go = t.closest("[data-gtab-go]");
   if (go) return gymSwitch(go.dataset.gtabGo);
