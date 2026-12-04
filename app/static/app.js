@@ -444,8 +444,10 @@ const tabbar = $("#tabbar");
 function showTabs(active) {
   stopVoice(true);
   releaseWake(); // every screen but the workout one has the tab bar
-  setGym(active === "training");
-  if (active === "training") { tabbar.innerHTML = gymTabbar(); tabbar.hidden = false; return; }
+  // The coach opened from «Тренировки» stays in the mode: its look, its tab bar (none of the tabs on).
+  const gym = active === "training" || (active === "coach" && state.coachGym);
+  setGym(gym);
+  if (gym) { tabbar.innerHTML = gymTabbar(active === "training"); tabbar.hidden = false; return; }
   const tab = (id, icon, label) => `<button data-tab="${id}" class="${active === id ? "on" : ""}">${icon}<span>${label}</span></button>`;
   tabbar.innerHTML = `
     ${tab("day", ICONS.diary, "Дневник")}
@@ -461,7 +463,7 @@ tabbar.addEventListener("click", (e) => {
   else if (tab === "day") { state.day = isoDate(new Date()); loadDay(); }
   else if (tab === "training") loadTraining();
   else if (tab === "reports") loadStats();
-  else if (tab === "coach") loadCoach();
+  else if (tab === "coach") loadCoach(false);
 });
 
 // Re-render whatever screen is open after something changed underneath it.
@@ -2792,14 +2794,18 @@ function coachHtml(text) {
   return html + (inList ? "</ul>" : "");
 }
 
-async function loadCoach() {
+// gym: opened from «Тренировки» (kept through a refresh and the profile): the mode's look and a way back there.
+const coachTop = (subtitle, buttons = "") => (state.coachGym ? gymCoachTop(subtitle, buttons) : tabTop("Коуч", subtitle, buttons));
+
+async function loadCoach(gym = !!state.coachGym && ["coach", "profile"].includes(state.view)) {
+  state.coachGym = gym;
   leaveScreenHash();
   showTabs("coach");
   showSkeleton("coach");
   state.view = "coach";
   try { state.coach = await api("/api/coach"); } catch (err) {
     if (err.status === 401) return renderAuth();
-    app.innerHTML = `${tabTop("Коуч", "чат о питании и привычках")}<div class="card error">${esc(err.message)}</div>`;
+    app.innerHTML = `${coachTop("чат о питании и привычках")}<div class="card error">${esc(err.message)}</div>`;
     return;
   }
   renderCoach();
@@ -2855,7 +2861,7 @@ function renderCoach(pending = null) {
     + (c.messages.length && !pending ? (from == null ? cutLine
       : '<button class="link chat-fresh" data-act="coach-fresh">Начать новый разговор</button>') : "");
   app.innerHTML = `
-    ${tabTop("Коуч", left ? `осталось ${left} ${plural(left, "сообщение", "сообщения", "сообщений")} сегодня` : "сообщения на сегодня закончились",
+    ${coachTop(left ? `осталось ${left} ${plural(left, "сообщение", "сообщения", "сообщений")} сегодня` : "сообщения на сегодня закончились",
       c.messages.length ? `<button class="icon" data-act="coach-clear" aria-label="Очистить чат">${ICONS.trash}</button>` : "")}
     <div class="chat" id="chat">
       ${c.messages.length ? bubbles : `<div class="empty"><div class="empty-ico">${ICONS.chat}</div><b>Спроси что угодно о питании</b>
@@ -3540,6 +3546,7 @@ function exerciseCard(x, active) {
     ${target ? `<div class="small wkx-line"><span class="muted">Цель:</span> ${esc(target)}${x.progress ? ` ${upMark(x.progress.step, " к прошлому разу")}` : ""}</div>` : ""}
     ${x.note ? `<div class="small muted wkx-line wkx-note">${esc(x.note)}</div>` : ""}
     ${prev ? `<div class="small muted wkx-line">В прошлый раз: ${esc(prev)}</div>` : ""}
+    <button class="link wkx-how with-ico" data-ex-card="${x.exercise.id}" data-ex-name="${esc(x.exercise.name)}" data-ex-measure="${m}">${ICONS.bulb}Техника и рекорды</button>
     ${rows}${entry}
   </div>`;
 }
@@ -3587,11 +3594,13 @@ function workoutHero() {
 function renderWorkout() {
   if (state.view !== "workout" || !wkLoad()) return;
   const active = wkActive(), n = wk.exercises.reduce((a, x) => a + x.sets.length, 0);
+  // Where in the workout: «упражнение 2 из 6», once there is more than one.
+  const at = active && wk.exercises.length > 1 ? ` · упражнение ${wk.exercises.indexOf(active) + 1} из ${wk.exercises.length}` : "";
   app.innerHTML = `
     <div id="net-slot">${netBannerHtml()}</div>
     <header class="top">
       <button class="icon back" data-act="wk-back" aria-label="Назад">${ICONS.left}</button>
-      <div class="grow"><h1>${esc(wk.kind)}</h1><div class="muted small">${sinceHtml(wk.started_at)} · ${n} ${setsWord(n)}</div></div>
+      <div class="grow"><h1>${esc(wk.kind)}</h1><div class="muted small">${sinceHtml(wk.started_at)}${at || ` · ${n} ${setsWord(n)}`}</div></div>
       <button class="wk-finish" data-act="wk-finish">Завершить</button>
     </header>
     ${workoutHero()}
@@ -3755,7 +3764,7 @@ const upMark = (step, tail = "") => `<span class="wk-up">↑ +${dec(step)} кг$
 // To the coach from a sheet or the «Тренировки» tab: a question sent at once (a new program, a workout review), or text left to finish typing.
 async function openCoachWith(text, send) {
   closeSheet();
-  await loadCoach();
+  await loadCoach(["training", "workout"].includes(state.view) || (state.view === "coach" && !!state.coachGym));
   if (state.view !== "coach") return;
   if (send) return sendCoach(text);
   const ta = $("#coach-text");

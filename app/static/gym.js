@@ -9,8 +9,9 @@ const GYM_TABS = [["today", "calendar", "Сегодня"], ["programs", "list", 
 let wkProg = null; // { program, day }
 let gymExTimer = null;
 
-function gymTabbar() {
-  return GYM_TABS.map(([id, icon, label]) => `<button data-gtab="${id}" class="${state.gymTab === id ? "on" : ""}"${state.gymTab === id ? ' aria-current="page"' : ""}>${ICONS[icon]}<span>${label}</span></button>`).join("");
+// on: false under the coach opened from the mode, where none of the tabs is the current one.
+function gymTabbar(on = true) {
+  return GYM_TABS.map(([id, icon, label]) => `<button data-gtab="${id}" class="${on && state.gymTab === id ? "on" : ""}"${on && state.gymTab === id ? ' aria-current="page"' : ""}>${ICONS[icon]}<span>${label}</span></button>`).join("");
 }
 
 // The header of every sub-tab: the way back to the diary, the profile, the sub-tab's name.
@@ -18,6 +19,15 @@ function gymTop(title, subtitle = "") {
   return `<header class="top gym-head">
     <div class="gym-head-row"><button class="gym-exit" data-gym-exit aria-label="Выйти из тренировок в КБЖУ">${ICONS.left}<span>КБЖУ</span></button>${profileButton()}</div>
     <h1>${esc(title)}</h1>${subtitle ? `<div class="muted small">${esc(subtitle)}</div>` : ""}
+  </header>`;
+}
+
+// The coach opened from the mode: the same header, the way back to «Тренировки» in place of the exit.
+function gymCoachTop(subtitle, buttons = "") {
+  return `<header class="top gym-head">
+    <div class="gym-head-row"><button class="gym-exit" data-gym-back aria-label="Назад в тренировки">${ICONS.left}<span>Тренировки</span></button>
+      <span class="row tight">${buttons}${profileButton()}</span></div>
+    <h1>Коуч</h1>${subtitle ? `<div class="muted small">${esc(subtitle)}</div>` : ""}
   </header>`;
 }
 
@@ -68,11 +78,12 @@ function gymRecent(list) {
 
 // ---- loading ----
 
-async function loadTraining() {
+// tab: the sub-tab to land on when coming from outside (the coach opened from the mode goes back to where it was).
+async function loadTraining(tab = "today") {
   // Coming into the mode from elsewhere starts on «Сегодня»; a refresh, the workout or the profile keep the sub-tab.
   const outside = !["training", "workout", "profile"].includes(state.view);
   if (outside) {
-    state.gymTab = "today";
+    state.gymTab = GYM_TABS.some(([id]) => id === tab) ? tab : "today";
     state.gymEx = null;
     state.gymPg = null;
   }
@@ -915,15 +926,22 @@ const gymEdTyping = () => document.documentElement.classList.toggle("ged-typing"
 
 document.getElementById("tabbar").addEventListener("click", (e) => {
   const tab = e.target.closest("[data-gtab]")?.dataset.gtab;
-  if (tab) gymSwitch(tab);
+  if (!tab) return;
+  if (state.view === "coach" && state.coachGym) return loadTraining(tab);
+  gymSwitch(tab);
+});
+
+// «← Тренировки» above the coach opened from the mode: back to the sub-tab it was opened from.
+document.getElementById("app").addEventListener("click", (e) => {
+  if (state.view === "coach" && state.coachGym && e.target.closest("[data-gym-back]")) loadTraining(state.gymTab);
 });
 
 // The program's day chips, its buttons, the quick starts, the sub-tabs' own controls.
 document.getElementById("app").addEventListener("click", (e) => {
-  if (state.view !== "training") return;
   const t = e.target;
-  const card = t.closest("[data-ex-card]");
-  if (card) return openExerciseCard(Number(card.dataset.exCard), card.dataset.exName, card.dataset.exMeasure);
+  const card = t.closest("[data-ex-card]"); // in a program, and on the workout screen under the exercise going on
+  if (card && ["training", "workout"].includes(state.view)) return openExerciseCard(Number(card.dataset.exCard), card.dataset.exName, card.dataset.exMeasure);
+  if (state.view !== "training") return;
   if (t.closest("[data-gym-exit]")) { state.day = isoDate(new Date()); leaveScreenHash(); return loadDay(); }
   const go = t.closest("[data-gtab-go]");
   if (go) return gymSwitch(go.dataset.gtabGo);

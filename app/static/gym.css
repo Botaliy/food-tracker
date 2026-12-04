@@ -210,3 +210,7 @@ button.gym-exlink {
 }
 .gym-exlink .ic { width: 16px; height: 16px; flex: none; color: var(--muted); }
 .wk-prog-list li:has(.gym-exlink) { align-items: center; padding: 0; }
+
+/* the workout screen: how to do the exercise going on, one tap away */
+button.wkx-how { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; margin: 2px 0 -4px; padding: 0; font-size: 14px; }
+.wkx-how .ic { width: 16px; height: 16px; }
