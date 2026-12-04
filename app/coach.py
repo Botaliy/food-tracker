@@ -13,6 +13,7 @@ A message may carry a picture (a watch app, a plate, a menu): it goes to the mod
 import base64
 import json
 import logging
+import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -359,11 +360,37 @@ def context(db: Session, user: User, now: datetime | None = None) -> list[ChatMe
     return rows
 
 
+# What needs the heavy model: a training program (made, changed or argued about) and an analysis of
+# progress. Asked of the last HEAVY_TURNS user messages of the talk, so the answers to the coach's
+# questions about a program («3 дня, зал, новичок») stay with the model that asked them.
+HEAVY_TEXT = re.compile(r"программ|сплит|разбер|разбор|прогресс|плато|периодизац", re.IGNORECASE)
+HEAVY_TURNS = 3
+HEAVY_ACTIONS = {"save_program"}
+
+
+def _action_types(m: ChatMessage | None) -> set[str]:
+    try:
+        return {a["type"] for a in json.loads(m.actions)} if m is not None and m.actions else set()
+    except (ValueError, KeyError, TypeError):
+        return set()
+
+
+def pick_model(past: list[ChatMessage], text: str) -> str:
+    """The model for this message: coach_heavy_model while the talk is about a program or an
+    analysis (by the user's last words, or a program card in the coach's last answer), else coach_model."""
+    settings = get_settings()
+    users = [m.content for m in past if m.role == "user"][-(HEAVY_TURNS - 1):] + [text]
+    last_answer = next((m for m in reversed(past) if m.role == "assistant"), None)
+    heavy = any(HEAVY_TEXT.search(t) for t in users) or bool(HEAVY_ACTIONS & _action_types(last_answer))
+    return settings.coach_heavy_model if heavy else settings.coach_model
+
+
 def _request(db: Session, user: User, text: str, extra: dict | None, image: bytes | None) -> dict:
     """The arguments of one call to the model. `extra` joins the snapshot: data the API layer computes
     (expenditure). `image`: a JPEG for this message only; later turns see just a note that there was one."""
     settings = get_settings()
     past = context(db, user)
+    model = pick_model(past, text)
     messages = [{"role": m.role, "content": model_content(m)} for m in past]
     # The API wants the first message from the user.
     while messages and messages[0]["role"] != "user":
@@ -378,7 +405,7 @@ def _request(db: Session, user: User, text: str, extra: dict | None, image: byte
         ]})
     data = json.dumps({**snapshot(db, user), **(extra or {})}, ensure_ascii=False, default=str)
     kwargs: dict = {
-        "model": settings.coach_model,
+        "model": model,
         "max_tokens": 8000,  # a 4–5 day program does not fit in 4000, and a cut-off reply loses its calls
         "system": [
             {"type": "text", "text": SYSTEM, "cache_control": {"type": "ephemeral"}},
@@ -388,7 +415,7 @@ def _request(db: Session, user: User, text: str, extra: dict | None, image: byte
         "tools": TOOLS,
         "output_config": {"effort": settings.coach_effort},
     }
-    if not settings.coach_model.startswith("claude-haiku"):
+    if not model.startswith("claude-haiku"):
         kwargs["betas"] = ["server-side-fallback-2026-07-01"]
         kwargs["fallbacks"] = "default"
     return kwargs

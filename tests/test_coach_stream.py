@@ -10,6 +10,7 @@ from app import coach
 from app.models import ApiCall, ChatMessage
 from tests.conftest import fake_response
 from tests.test_coach_actions import WATER, tool_response
+from tests.test_program import PROGRAM
 
 RID = "rid-stream-1234"
 
@@ -134,3 +135,35 @@ def test_stop_mid_answer_closes_the_stream_and_keeps_nothing(client, db, admin, 
     call = db.query(ApiCall).one()
     assert call.error == "Остановлено" and call.output_tokens > 0
     assert (admin.id, RID) not in api._coach_stops  # the mark is used up
+
+
+# ---------- which model answers ----------
+
+def sent_model(client, coach_streams, text, reply=None):
+    held = coach_streams(reply or fake_response("Ок"))
+    assert "done" in lines(client, text)[-1]
+    return held["kwargs"]["model"]
+
+
+def test_everyday_questions_go_to_the_light_model_and_programs_to_the_heavy(client, db, admin, coach_streams):
+    from app.config import get_settings
+    admin.daily_limit_usd = 10.0  # seven answers are more than the test default allows
+    db.commit()
+    light, heavy = get_settings().coach_model, get_settings().coach_heavy_model
+    assert light != heavy
+    assert sent_model(client, coach_streams, "Что съесть на ужин?") == light
+    # A program talk: the coach's questions get answered without the word, and stay with the heavy model.
+    assert sent_model(client, coach_streams, "Хочу составить программу тренировок") == heavy
+    assert sent_model(client, coach_streams, "3 дня, зал, новичок") == heavy
+    program = ("save_program", {**PROGRAM, "edit": False})
+    assert sent_model(client, coach_streams, "Час на тренировку", reply=tool_response("Карточка ниже.", program)) == heavy
+    # The program card in the last answer keeps the next tweak heavy, past the turns with the word.
+    assert sent_model(client, coach_streams, "Убери становую") == heavy
+    assert sent_model(client, coach_streams, "Сколько воды пить?") == light
+    assert sent_model(client, coach_streams, "Разбери мой прогресс в тренировках") == heavy
+
+
+def test_the_routing_is_off_when_both_models_are_the_same(client, coach_streams, monkeypatch):
+    from app.config import get_settings
+    monkeypatch.setattr(get_settings(), "coach_heavy_model", get_settings().coach_model)
+    assert sent_model(client, coach_streams, "Составь программу") == get_settings().coach_model

@@ -17,8 +17,11 @@ class Settings(BaseSettings):
     # Weekly review: one call per user per day at most, a few cents each.
     review_model: str = "claude-opus-5-5"
     review_effort: str = "medium"
-    # Coach chat: a fresh snapshot of the diary goes with every message.
-    coach_model: str = "claude-opus-5-5"
+    # Coach chat: a fresh snapshot of the diary goes with every message. Everyday questions go to
+    # coach_model; a talk about a training program or an analysis of progress goes to
+    # coach_heavy_model (coach.pick_model). Equal values turn the routing off.
+    coach_model: str = "claude-sonnet-5-5"
+    coach_heavy_model: str = "claude-opus-5-5"
     coach_effort: str = "low"
     coach_daily_messages: int = 25  # per user, on top of the $ limits
 
