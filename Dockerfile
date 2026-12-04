@@ -4,11 +4,16 @@ WORKDIR /app
 
 RUN pip install --no-cache-dir uv
 
+# Bytecode is compiled into the image: a new container otherwise compiles every import on its
+# first start, which on this VPS took 17 s of 502 after each deploy.
+ENV UV_COMPILE_BYTECODE=1
+
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project
 
 COPY app ./app
 COPY scripts ./scripts
+RUN /app/.venv/bin/python -m compileall -q app scripts
 
 RUN mkdir -p data
 
