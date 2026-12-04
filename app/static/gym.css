@@ -145,6 +145,12 @@ button.ex-row.gym-ex { display: flex; align-items: center; gap: 8px; min-height:
 .exc-tile b small { font-size: 14px; font-weight: 650; letter-spacing: 0; color: var(--muted); }
 .exc-tile span { margin-top: 4px; }
 .exc-tile em { display: block; margin-top: 2px; font-size: 12px; font-style: normal; color: var(--accent-ink); }
+.exc-photos { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
+.exc-photos figure { margin: 0; position: relative; border-radius: 14px; overflow: hidden; background: var(--card); }
+/* Photos of different gyms and people: without colour they read as one set on the dark screen. */
+.exc-photos img { display: block; width: 100%; height: auto; aspect-ratio: 3 / 2; object-fit: cover; filter: grayscale(1) contrast(1.08) brightness(.92); }
+.exc-photos figure:only-child { grid-column: 1 / -1; }
+.exc-photos figcaption { position: absolute; left: 8px; bottom: 8px; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; background: var(--accent); color: var(--on-accent); }
 .exc-count { margin: 8px 4px 0; }
 .exc-none { margin: 8px 4px; }
 .exc-muscles { margin: 0 0 4px; }

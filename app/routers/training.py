@@ -18,6 +18,7 @@ from app import auth, diary, exercise_catalog, idempotency
 from app import training as tr
 from app.database import get_db
 from app.exercise_guides import guide
+from app.exercise_images import images
 from app.models import Exercise, Measurement, Program, ProgramDay, User, Workout, WorkoutExercise, WorkoutSet, utcnow
 from app.routers.api import _utc_iso, _workout_dict
 
@@ -100,6 +101,7 @@ def exercise_card(exercise_id: int, user: User = Depends(auth.current_user), db:
     """The exercise with how to do it (built-in only) and the user's records over all finished sessions."""
     e = _exercise(db, user, exercise_id)
     return {**_exercise_dict(e), "guide": guide(e.name) if e.user_id is None else None,
+            "images": images(e.name) if e.user_id is None else [],
             "records": tr.exercise_records(db, user, e)}
 
 

@@ -21,3 +21,18 @@ def test_guide_shape(name):
     for line in g["steps"] + g["mistakes"]:
         assert isinstance(line, str) and line.strip(), line
         assert len(line) <= 140, line
+
+
+def test_every_photo_is_of_a_catalog_exercise_and_its_files_exist():
+    from app.exercise_images import IMAGES, images
+    from app.main import STATIC_DIR
+
+    assert set(IMAGES) <= set(GUIDES)
+    for name in IMAGES:
+        paths = images(name)
+        assert len(paths) in (1, 2)
+        for p in paths:
+            assert (STATIC_DIR / p.removeprefix("/static/")).is_file(), p
+    assert images("Такого упражнения нет") == []
+    used = {p.rsplit("/", 1)[1] for name in IMAGES for p in images(name)}
+    assert {f.name for f in (STATIC_DIR / "ex").iterdir()} == used, "a photo no exercise shows"

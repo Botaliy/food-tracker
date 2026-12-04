@@ -414,7 +414,7 @@ function openExerciseCard(id, name, measure) {
   // Each block lives through the other's request failing.
   api(`/api/exercises/${id}`).then((c) => {
     paint("#exc-meta", esc([c.muscle, c.equipment, c.own && "моё"].filter(Boolean).join(" · ")));
-    paint("#exc-main", excRecordsHtml(c.measure, c.records) + excGuideHtml(c.guide));
+    paint("#exc-main", excRecordsHtml(c.measure, c.records) + excPhotosHtml(c.images, name) + excGuideHtml(c.guide));
   }, (err) => err.status === 401 ? auth() : paint("#exc-main", fail(err, "этот блок")));
   api(`/api/exercises/${id}/history`).then((list) => paint("#exc-hist", exHistoryHtml(list, name, measure)),
     (err) => err.status === 401 ? auth() : paint("#exc-hist", fail(err, "история")));
@@ -442,6 +442,15 @@ function excRecordsHtml(measure, r) {
 
 // A hold: «1:30» with no unit from a minute on, «45 с» below.
 const excTime = (s) => (s >= 60 ? [clock(s * 1000), ""] : [r0(s), " с"]);
+
+// The two ends of the movement, side by side, numbered: which of them is the start differs between
+// exercises. An exercise without photos has none of this.
+function excPhotosHtml(list, name) {
+  if (!list?.length) return "";
+  const two = list.length === 2;
+  return `<div class="exc-photos">${list.map((src, i) => `<figure><img src="${esc(src)}" alt="${esc(two ? `${name}: положение ${i + 1}` : name)}" loading="lazy" width="640" height="427">
+    ${two ? `<figcaption>${i + 1}</figcaption>` : ""}</figure>`).join("")}</div>`;
+}
 
 function excGuideHtml(g) {
   if (!g) return "";
