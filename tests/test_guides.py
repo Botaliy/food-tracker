@@ -36,3 +36,12 @@ def test_every_photo_is_of_a_catalog_exercise_and_its_files_exist():
     assert images("Такого упражнения нет") == []
     used = {p.rsplit("/", 1)[1] for name in IMAGES for p in images(name)}
     assert {f.name for f in (STATIC_DIR / "ex").iterdir()} == used, "a photo no exercise shows"
+
+
+def test_a_photo_is_served_as_an_image():
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    r = TestClient(app).get("/static/ex/plank-1.webp")
+    assert r.status_code == 200 and r.headers["content-type"] == "image/webp"

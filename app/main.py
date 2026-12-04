@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import mimetypes
 import threading
 from contextlib import asynccontextmanager
 
@@ -43,6 +44,11 @@ app.add_middleware(
 app.include_router(api.router)
 app.include_router(training.router)
 app.include_router(admin.router)
+
+
+# The server's Python does not know .webp: without this an exercise's photo goes out as
+# application/octet-stream.
+mimetypes.add_type("image/webp", ".webp")
 
 
 class RevalidatedStatic(StaticFiles):
