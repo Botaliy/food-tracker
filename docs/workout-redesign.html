@@ -1,0 +1,614 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Экран «идёт тренировка» — редизайн: одно упражнение на экран</title>
+<style>
+/* ---------- страница макета (не часть приложения) ---------- */
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { --pg: #050604; --pg-text: #e9ecdf; --pg-muted: #8b9182; --pg-line: #23271e; --pg-card: #10120d;
+  background: var(--pg); color: var(--pg-text);
+  font: 15px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif; padding: 28px 28px 80px; }
+body:has(#th-light:checked) { --pg: #e6e8e1; --pg-text: #1a1d18; --pg-muted: #5c6259; --pg-line: #cfd3c9; --pg-card: #f3f4f0; }
+.doc-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; flex-wrap: wrap; max-width: 1640px; margin: 0 auto 8px; }
+.doc-head h1 { font-size: 30px; line-height: 1.15; letter-spacing: -.6px; margin: 0 0 6px; }
+.doc-head p { margin: 0; color: var(--pg-muted); max-width: 760px; }
+.theme { display: inline-flex; padding: 4px; border-radius: 14px; background: var(--pg-card); border: 1px solid var(--pg-line); }
+.theme input { position: absolute; opacity: 0; pointer-events: none; }
+.theme span { display: block; font-weight: 650; color: var(--pg-muted); padding: 10px 16px; border-radius: 10px; cursor: pointer; }
+.theme input:checked + span { background: var(--pg-text); color: var(--pg); }
+.doc h2 { font-size: 22px; letter-spacing: -.3px; margin: 44px auto 4px; max-width: 1640px; }
+.doc > p.lead { color: var(--pg-muted); margin: 0 auto 16px; max-width: 1640px; }
+.frames { display: flex; flex-wrap: wrap; gap: 36px 28px; align-items: flex-start; max-width: 1640px; margin: 0 auto; }
+.fr { margin: 0; width: 375px; }
+.fr.w320 { width: 320px; }
+.fr figcaption { min-height: 92px; padding-bottom: 10px; }
+.fr figcaption b { display: block; font-size: 16px; }
+.fr figcaption span { display: block; color: var(--pg-muted); font-size: 13px; line-height: 1.4; margin-top: 2px; }
+.spec { max-width: 1100px; margin: 0 auto; }
+.spec h3 { font-size: 17px; margin: 28px 0 8px; }
+.spec p, .spec li { color: var(--pg-text); }
+.spec ul { margin: 6px 0; padding-left: 20px; }
+.spec li { margin: 4px 0; }
+.spec table { width: 100%; border-collapse: collapse; font-size: 14px; margin: 8px 0; }
+.spec th, .spec td { text-align: left; vertical-align: top; padding: 8px 10px; border-bottom: 1px solid var(--pg-line); }
+.spec th { color: var(--pg-muted); font-weight: 650; font-size: 12px; text-transform: uppercase; letter-spacing: .5px; }
+.spec code { font: 13px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--pg-card); border: 1px solid var(--pg-line); border-radius: 6px; padding: 1px 5px; white-space: nowrap; }
+.spec .new { color: #c8f31d; font-weight: 700; }
+body:has(#th-light:checked) .spec .new { color: #166534; }
+.spec pre { background: var(--pg-card); border: 1px solid var(--pg-line); border-radius: 12px; padding: 14px 16px; overflow: auto; font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+
+/* ---------- телефон: токены 1-в-1 из gym.css (html.gym) ---------- */
+.phone {
+  --bg: #0b0c0a; --card: #171a14; --text: #f2f5ea; --muted: #939a89; --line: #2a2f24; --track: #262b20;
+  --accent: #c8f31d; --accent-ink: #d4f84a; --on-accent: #141b00; --accent-soft: #232b0c;
+  --danger: #f87171; --over: #fb923c; --over-soft: #3a2213; --backdrop: rgba(0, 0, 0, .6);
+  width: 375px; height: 812px; border-radius: 40px; overflow: hidden; position: relative; isolation: isolate;
+  display: flex; flex-direction: column; background: var(--bg); color: var(--text);
+  font: 16px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+  font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased;
+  box-shadow: 0 0 0 1px var(--pg-line), 0 24px 60px rgba(0, 0, 0, .35);
+}
+/* светлая: токены :root из style.css (сейчас html.gym всегда тёмный — см. спецификацию) */
+body:has(#th-light:checked) .phone {
+  --bg: #f3f4f0; --card: #ffffff; --text: #1a1d18; --muted: #5c6259; --line: #e1e4dd; --track: #e9ebe5;
+  --accent: #15803d; --accent-ink: #166534; --on-accent: #ffffff; --accent-soft: #e2f3e6;
+  --danger: #c81e1e; --over: #e8590c; --over-soft: #fdeee3; --backdrop: rgba(0, 0, 0, .32);
+}
+.phone.s320 { width: 320px; height: 568px; border-radius: 24px; }
+.phone button { font: inherit; color: inherit; margin: 0; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.phone .ic { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.sb { height: 44px; flex: none; display: flex; align-items: center; justify-content: space-between; padding: 6px 30px 0; font-size: 15px; font-weight: 650; }
+.sb i { width: 24px; height: 11px; border-radius: 3px; border: 1.5px solid currentColor; opacity: .7; position: relative; }
+.sb i::after { content: ""; position: absolute; inset: 1.5px; right: 6px; background: currentColor; border-radius: 1px; }
+.s320 .sb { height: 20px; padding: 0 12px; font-size: 12px; }
+.home { height: 34px; flex: none; position: relative; }
+.home::after { content: ""; position: absolute; left: 50%; bottom: 8px; width: 134px; height: 5px; margin-left: -67px; border-radius: 99px; background: var(--text); opacity: .85; }
+.s320 .home { display: none; }
+
+/* ---------- экран: .wkf (workout focus) ---------- */
+.wkf { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 0 16px; }
+
+/* баннер сети — как .net-banner, полоса над шапкой */
+.net-banner { display: flex; align-items: center; gap: 8px; margin: 0 16px 8px; padding: 8px 12px; border-radius: 12px; font-size: 13px; font-weight: 600; background: var(--over-soft); }
+.net-banner .ic { width: 16px; height: 16px; color: var(--over); }
+
+/* 1. шапка: свернуть · обзор (название, общий таймер, прогресс) · ещё */
+.wkf-top { flex: none; display: grid; grid-template-columns: 56px minmax(0, 1fr) 56px; gap: 8px; }
+.wkf-ib { width: 56px; height: 56px; padding: 0; border-radius: 18px; display: grid; place-items: center; background: var(--card); border: 1px solid var(--line); }
+.wkf-ib:disabled { opacity: .3; }
+.wkf-ov { height: 56px; padding: 0 14px; border-radius: 18px; background: var(--card); border: 1px solid var(--line); text-align: left;
+  display: flex; flex-direction: column; justify-content: center; gap: 7px; min-width: 0; }
+.wkf-ov-row { display: flex; align-items: baseline; gap: 8px; }
+.wkf-ov-row b { flex: 1; min-width: 0; font-size: 15px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wkf-ov-time { font-size: 15px; font-weight: 700; color: var(--muted); }
+.wkf-segs { display: flex; gap: 4px; }
+.wkf-segs i { flex: 1; height: 6px; border-radius: 99px; background: var(--track); position: relative; overflow: hidden; }
+.wkf-segs i.done { background: var(--accent); }
+.wkf-segs i.cur { box-shadow: 0 0 0 1.5px var(--accent); }
+.wkf-segs i.cur::after { content: ""; position: absolute; inset: 0 auto 0 0; width: var(--p, 0%); background: var(--accent); }
+.wkf-segs i.skip { background: repeating-linear-gradient(90deg, var(--line) 0 4px, transparent 4px 8px); }
+
+/* 2. название упражнения и переход между упражнениями */
+.wkf-title { flex: none; display: grid; grid-template-columns: 56px minmax(0, 1fr) 56px; gap: 8px; align-items: center; margin-top: 12px; text-align: center; }
+.wkf-title .wkf-ib { background: none; }
+.wkf-at { font-size: 12px; font-weight: 700; letter-spacing: .7px; text-transform: uppercase; color: var(--muted); }
+.wkf .wkf-name { margin: 2px 0 0; max-width: none; font-size: 24px; font-weight: 800; line-height: 1.15; letter-spacing: -.4px; text-wrap: balance;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.wkf.skipped .wkf-name { color: var(--muted); text-decoration: line-through; }
+
+/* 3. середина: зависит от состояния */
+.wkf-main { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding: 12px 0 4px; scrollbar-width: none; }
+.wkf-card { flex: 1; min-height: 0; background: var(--card); border-radius: 24px; padding: 16px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; text-align: center; }
+.wkf-cap { font-size: 14px; font-weight: 700; letter-spacing: .7px; text-transform: uppercase; color: var(--muted); }
+.wkf-cap b { color: var(--text); }
+
+/* цель: крупные цифры */
+.wkf-goal { display: flex; align-items: flex-end; justify-content: center; gap: 12px; }
+.wkf-goal > div { display: flex; flex-direction: column; align-items: center; }
+.wkf-num { font-size: 64px; font-weight: 800; line-height: 1; letter-spacing: -2.5px; white-space: nowrap; }
+.wkf-num.long { font-size: 52px; letter-spacing: -2px; }
+.wkf-unit { margin-top: 4px; font-size: 14px; font-weight: 650; color: var(--muted); }
+.wkf-x { font-size: 28px; font-weight: 600; color: var(--muted); padding-bottom: 32px; }
+.wkf-up { display: inline-flex; align-items: center; gap: 4px; min-height: 32px; padding: 0 12px; border-radius: 99px; background: var(--accent-soft); color: var(--accent-ink); font-size: 14px; font-weight: 700; }
+.wkf-prev span { display: block; font-size: 14px; color: var(--muted); }
+.wkf-prev b { display: block; font-size: 19px; font-weight: 700; white-space: nowrap; }
+.wkf-note { font-size: 15px; font-style: italic; color: var(--muted); }
+
+/* подходы: плитки, тап по сделанному — редактор */
+.wkf-sets { flex: none; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.wkf-set { height: 64px; padding: 0 4px; border-radius: 16px; background: var(--track); border: 1.5px solid transparent;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; }
+.wkf-set small { font-size: 11px; font-weight: 700; color: var(--muted); line-height: 1.1; }
+.wkf-set b { font-size: 18px; font-weight: 750; line-height: 1.15; white-space: nowrap; }
+.wkf-set b.long { font-size: 15px; }
+.wkf-set.todo { background: none; border: 1.5px dashed var(--line); color: var(--muted); }
+.wkf-set.todo b { font-weight: 650; }
+.wkf-set.now { background: none; border: 2px solid var(--accent); color: var(--accent-ink); }
+.wkf-set.now small { color: var(--accent-ink); }
+.wkf-set.queued { background: none; border: 1.5px dashed var(--over); }
+.wkf-set.queued small { color: var(--over); }
+
+/* идёт подход */
+.wkf-card.run { background: var(--accent-soft); }
+.wkf-live { display: inline-flex; align-items: center; gap: 8px; }
+.wkf-live::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); animation: wkf-pulse 1.6s ease-in-out infinite; }
+@keyframes wkf-pulse { 50% { opacity: .25; transform: scale(.7); } }
+.wkf-clock { font-size: 128px; font-weight: 800; line-height: .95; letter-spacing: -6px; color: var(--accent-ink); }
+.wkf-clock.long { font-size: 96px; letter-spacing: -4px; }
+.wkf-aim { font-size: 22px; font-weight: 700; }
+.wkf-aim span { color: var(--muted); font-weight: 600; }
+
+/* ввод: степперы без клавиатуры (классы .wk-entry / .stepper / [data-f] / [data-step] — существующие) */
+.wkf-card.entry { justify-content: center; gap: 14px; padding: 16px 14px; }
+.wkf .wk-entry { width: 100%; display: grid; gap: 14px; }
+.wkf .st-field > span { display: block; margin-bottom: 6px; font-size: 13px; font-weight: 700; letter-spacing: .6px; text-transform: uppercase; color: var(--muted); }
+.wkf .stepper { display: grid; grid-template-columns: 72px minmax(0, 1fr) 72px; gap: 10px; align-items: center; }
+.wkf .stepper button { width: 72px; height: 72px; padding: 0; border-radius: 22px; display: grid; place-items: center; background: var(--track); border: 1px solid var(--line); }
+.wkf .stepper button .ic { width: 30px; height: 30px; stroke-width: 2.6; }
+.wkf .stepper input { width: 100%; height: 72px; padding: 0; border-radius: 22px; border: 1px solid var(--line); background: var(--bg); color: var(--text);
+  font: inherit; font-size: 56px; font-weight: 800; letter-spacing: -2px; text-align: center; font-variant-numeric: tabular-nums; }
+
+/* отдых */
+.wkf-done { flex: none; display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 14px; border-radius: 14px; background: var(--accent-soft); color: var(--accent-ink); font-size: 15px; font-weight: 700; }
+.wkf-done span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wk-dial { position: relative; width: 200px; height: 200px; flex: none; }
+.wk-ring { width: 100%; height: 100%; display: block; }
+.wk-ring circle { fill: none; stroke-width: 10; }
+.wk-ring .track { stroke: var(--track); }
+.wk-ring .val { stroke: var(--accent); stroke-linecap: round; }
+.wk-dial-in { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.wk-dial-cap { font-size: 14px; font-weight: 700; letter-spacing: .7px; text-transform: uppercase; color: var(--muted); }
+.wk-dial-time { font-size: 72px; font-weight: 800; line-height: 1; letter-spacing: -3px; margin-top: 2px; }
+.wk-dial-time.long { font-size: 56px; letter-spacing: -2px; }
+.wk-rest.over { background: var(--accent-soft); }
+.wk-rest.over .wk-dial-time, .wk-rest.over .wk-dial-cap { color: var(--accent-ink); }
+.wk-rest-btns { width: 100%; display: grid; grid-template-columns: 1fr 1fr 1.25fr; gap: 8px; }
+.wk-rest-btns button { height: 64px; padding: 0 4px; border-radius: 18px; background: var(--track); border: 1px solid var(--line); font-size: 20px; font-weight: 750; white-space: nowrap; }
+.wk-rest-btns button:last-child { font-size: 15px; font-weight: 650; }
+.wkf-next { font-size: 16px; }
+.wkf-next span { color: var(--muted); }
+.wkf-next b { font-weight: 700; }
+
+/* всё выполнено / пусто / пропущено */
+.wkf-big-ico { width: 88px; height: 88px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: var(--on-accent); }
+.wkf-big-ico .ic { width: 48px; height: 48px; stroke-width: 2.6; }
+.wkf-big-ico.quiet { background: var(--track); color: var(--muted); }
+.wkf-h { font-size: 26px; font-weight: 800; letter-spacing: -.5px; line-height: 1.15; }
+.wkf-p { color: var(--muted); font-size: 16px; max-width: 260px; }
+.wkf-tiles { width: 100%; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.wkf-tiles div { padding: 12px 4px; border-radius: 16px; background: var(--track); }
+.wkf-tiles b { display: block; font-size: 26px; font-weight: 800; letter-spacing: -.8px; line-height: 1.1; }
+.wkf-tiles span { font-size: 12px; font-weight: 600; color: var(--muted); }
+
+/* 4. низ: главное действие под большим пальцем */
+.wkf-bar { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 8px 0 12px; }
+.wkf-go { height: 72px; border-radius: 22px; border: 0; background: var(--accent); color: var(--on-accent) !important; font-size: 22px !important; font-weight: 800 !important; letter-spacing: -.2px; }
+.wkf-2nd { height: 56px; border-radius: 18px; background: none; border: 1px solid var(--line); font-size: 16px !important; font-weight: 650 !important; display: flex; align-items: center; justify-content: center; gap: 8px; }
+.wkf-2nd .ic { width: 20px; height: 20px; color: var(--muted); }
+
+/* ---------- шиты ---------- */
+.sheet { position: absolute; inset: 0; z-index: 5; background: var(--backdrop); display: flex; align-items: flex-end; }
+.sheet-body { width: 100%; max-height: 92%; overflow-y: auto; background: var(--bg); border-radius: 28px 28px 0 0; padding: 10px 16px 46px; border-top: 1px solid var(--line); scrollbar-width: none; }
+.sheet-body::before { content: ""; display: block; width: 38px; height: 5px; border-radius: 99px; background: var(--line); margin: 0 auto 4px; }
+.sh-head { display: flex; align-items: center; gap: 8px; min-height: 56px; }
+.sh-head h2 { flex: 1; min-width: 0; margin: 0; font-size: 22px; font-weight: 800; letter-spacing: -.4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sh-head .wkf-ib { border: 0; background: var(--track); margin-right: -4px; }
+.sh-stat { display: flex; justify-content: space-between; font-size: 15px; font-weight: 650; color: var(--muted); }
+.sh-stat b { color: var(--text); }
+.sh-bar { height: 8px; border-radius: 99px; background: var(--track); overflow: hidden; margin: 8px 0 12px; }
+.sh-bar i { display: block; height: 100%; border-radius: 99px; background: var(--accent); }
+.ov-row { width: 100%; min-height: 68px; margin-top: 8px; padding: 8px 14px 8px 10px; border-radius: 18px; background: var(--card); border: 1.5px solid transparent;
+  display: flex; align-items: center; gap: 12px; text-align: left; }
+.ov-row.on { border-color: var(--accent); }
+.ov-n { width: 40px; height: 40px; border-radius: 50%; flex: none; display: grid; place-items: center; background: var(--track); font-size: 17px; font-weight: 800; }
+.ov-row.done .ov-n { background: var(--accent); color: var(--on-accent); }
+.ov-row.on .ov-n { background: var(--accent-soft); color: var(--accent-ink); }
+.ov-row.skipped .ov-name { color: var(--muted); text-decoration: line-through; }
+.ov-t { flex: 1; min-width: 0; }
+.ov-name { display: block; font-size: 17px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ov-meta { display: block; font-size: 14px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ov-cnt { flex: none; font-size: 17px; font-weight: 800; }
+.ov-cnt.muted { color: var(--muted); font-weight: 650; font-size: 14px; }
+.sh-btn { width: 100%; height: 60px; margin-top: 8px; border-radius: 18px; background: var(--card); border: 1px solid var(--line); font-size: 17px !important; font-weight: 700 !important;
+  display: flex; align-items: center; justify-content: center; gap: 10px; }
+.sh-btn .ic { width: 22px; height: 22px; color: var(--muted); }
+.sh-btn.strong { background: var(--text); color: var(--bg) !important; border-color: var(--text); }
+.sh-btn.danger { color: var(--danger) !important; background: none; }
+.sh-btn.danger .ic { color: var(--danger); }
+.sh-label { display: flex; justify-content: space-between; margin: 16px 2px 8px; font-size: 13px; font-weight: 700; letter-spacing: .6px; text-transform: uppercase; color: var(--muted); }
+.sh-label b { color: var(--text); }
+.sh-grid { display: grid; gap: 8px; }
+.sh-grid.c2 { grid-template-columns: 1fr 1fr; }
+.sh-grid.c4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.sh-grid button { height: 56px; padding: 0 6px; border-radius: 16px; background: var(--card); border: 1px solid var(--line); font-size: 15px !important; font-weight: 650 !important; white-space: nowrap;
+  display: flex; align-items: center; justify-content: center; gap: 8px; }
+.sh-grid button .ic { width: 20px; height: 20px; color: var(--accent-ink); }
+.sh-grid button.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent) !important; font-weight: 800 !important; }
+.sh-grid.tall button { height: 64px; font-size: 16px !important; font-weight: 700 !important; }
+.sh-gap { height: 8px; }
+
+/* ---------- маленький экран: в приложении это @media (max-width: 359px), (max-height: 640px) ---------- */
+.s320 .wkf { padding: 0 12px; }
+.s320 .wkf-title { margin-top: 8px; }
+.s320 .wkf .wkf-name { font-size: 20px; }
+.s320 .wkf-main { gap: 8px; padding: 8px 0 2px; }
+.s320 .wkf-card { border-radius: 20px; padding: 10px 12px; gap: 6px; }
+.s320 .wkf-num { font-size: 50px; letter-spacing: -2px; }
+.s320 .wkf-unit { margin-top: 0; font-size: 13px; }
+.s320 .wkf-x { font-size: 22px; padding-bottom: 24px; }
+.s320 .wkf-cap { font-size: 12px; }
+.s320 .wkf-prev span { font-size: 13px; }
+.s320 .wkf-prev b { font-size: 17px; }
+.s320 .wkf-set { height: 56px; border-radius: 14px; }
+.s320 .wkf-set b { font-size: 16px; }
+.s320 .wkf-bar { gap: 6px; padding: 6px 0 10px; }
+.s320 .wkf-go { height: 64px; border-radius: 20px; font-size: 20px !important; }
+.s320 .wkf .wk-entry { gap: 8px; }
+.s320 .wkf .st-field > span { margin-bottom: 3px; font-size: 12px; }
+.s320 .wkf .stepper { grid-template-columns: 64px minmax(0, 1fr) 64px; gap: 8px; }
+.s320 .wkf .stepper button { width: 64px; height: 64px; border-radius: 20px; }
+.s320 .wkf .stepper input { height: 64px; font-size: 46px; border-radius: 20px; }
+.s320 .wkf.is-entry .wkf-sets { display: none; }
+.s320 .wkf-clock { font-size: 104px; }
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-left" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+  <symbol id="i-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+  <symbol id="i-bulb" viewBox="0 0 24 24"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.3 1 2.1h5c0-.8.4-1.6 1-2.1A6 6 0 0 0 12 3Z"/></symbol>
+  <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M21 20H3"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M20 12a8 8 0 0 1-11.6 7.1L4 20l1-4.2A8 8 0 1 1 20 12Z"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></symbol>
+  <symbol id="i-skip" viewBox="0 0 24 24"><path d="m5 5 9 7-9 7V5ZM19 5v14"/></symbol>
+  <symbol id="i-pen" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16v4ZM13.5 6.5l4 4"/></symbol>
+  <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M3 3l18 18M7 18a4 4 0 0 1-.6-7.9M9.5 6.2A6 6 0 0 1 18 10a4 4 0 0 1 2.4 6.9"/></symbol>
+  <symbol id="i-dumbbell" viewBox="0 0 24 24"><path d="M6 7v10M3 9.5v5M18 7v10M21 9.5v5M6 12h12"/></symbol>
+  <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/></symbol>
+</svg>
+
+<div class="doc">
+  <div class="doc-head">
+    <div>
+      <h1>Экран «идёт тренировка»: одно упражнение на экран</h1>
+      <p>Макет редизайна. Фреймы 375×812 и 320×568, режим «Тренировки» (токены <b>html.gym</b>). Данные — из текущих скриншотов: «Грудь и спина», 4 упражнения.</p>
+    </div>
+    <div class="theme" role="radiogroup" aria-label="Тема">
+      <label><input type="radio" name="th" id="th-dark" checked><span>Тёмная</span></label><label><input type="radio" name="th" id="th-light"><span>Светлая</span></label>
+    </div>
+  </div>
+
+  <h2>Основной сценарий</h2>
+  <p class="lead">Готов → идёт подход → ввод → отдых → следующий подход. Экран не скроллится: шапка, название, середина по состоянию, одна большая кнопка внизу.</p>
+  <div class="frames" id="flow">
+<figure class="fr "><figcaption><b>1. Готов к подходу</b><span>Цель крупно, прошлый раз одной строкой. Плитки внизу — подходы. Внизу одна большая кнопка; вторичная — запись без секундомера.</span></figcaption>
+<div class="phone "><div class="sb"><span>9:41</span><i></i></div>
+<div class="wkf " data-wkx="1"><header class="wkf-top">
+<button class="wkf-ib" data-act="wk-back" aria-label="Свернуть тренировку"><svg class="ic" aria-hidden="true"><use href="#i-down"/></svg></button>
+<button class="wkf-ov" data-act="wk-overview" aria-label="Обзор тренировки"><span class="wkf-ov-row"><b>Грудь и спина</b><span class="wkf-ov-time">0:05</span></span><span class="wkf-segs"><i class="cur" style="--p:0%"></i><i class=""></i><i class=""></i><i class=""></i></span></button>
+<button class="wkf-ib" data-act="wk-more" aria-label="Ещё"><svg class="ic" aria-hidden="true"><use href="#i-more"/></svg></button></header><div class="wkf-title">
+<button class="wkf-ib" data-act="wk-prev" aria-label="Предыдущее упражнение" disabled><svg class="ic" aria-hidden="true"><use href="#i-left"/></svg></button>
+<div><div class="wkf-at">Упражнение 1 из 4</div><h2 class="wkf-name">Жим штанги лёжа</h2></div>
+<button class="wkf-ib" data-act="wk-next" aria-label="Следующее упражнение" ><svg class="ic" aria-hidden="true"><use href="#i-right"/></svg></button></div><div class="wkf-main">
+<div class="wkf-card"><div class="wkf-cap">Подход <b>1</b> из 4</div><div class="wkf-goal"><div><b class="wkf-num">60</b><span class="wkf-unit">кг</span></div><span class="wkf-x">×</span><div><b class="wkf-num">8–10</b><span class="wkf-unit">повторов</span></div></div>
+<div class="wkf-prev"><span>В прошлый раз · 3 дек.</span><b>60×8 · 60×8 · 60×7</b></div></div>
+<div class="wkf-sets"><div class="wkf-set now"><small>сейчас</small><b>1</b></div><div class="wkf-set todo"><b>2</b></div><div class="wkf-set todo"><b>3</b></div><div class="wkf-set todo"><b>4</b></div></div></div><div class="wkf-bar"><button class="wkf-2nd" data-act="wk-manual"><svg class="ic" aria-hidden="true"><use href="#i-pen"/></svg>Записать без секундомера</button><button class="wkf-go" data-act="wk-start">Начать подход</button></div></div><div class="home"></div></div></figure><figure class="fr "><figcaption><b>2. Идёт подход</b><span>Секундомер на весь экран, цель — напоминанием. Стрелки выключены, промахнуться некуда: одна кнопка.</span></figcaption>
+<div class="phone "><div class="sb"><span>9:41</span><i></i></div>
+<div class="wkf " data-wkx="1"><header class="wkf-top">
+<button class="wkf-ib" data-act="wk-back" aria-label="Свернуть тренировку"><svg class="ic" aria-hidden="true"><use href="#i-down"/></svg></button>
+<button class="wkf-ov" data-act="wk-overview" aria-label="Обзор тренировки"><span class="wkf-ov-row"><b>Грудь и спина</b><span class="wkf-ov-time">1:02</span></span><span class="wkf-segs"><i class="cur" style="--p:0%"></i><i class=""></i><i class=""></i><i class=""></i></span></button>
+<button class="wkf-ib" data-act="wk-more" aria-label="Ещё"><svg class="ic" aria-hidden="true"><use href="#i-more"/></svg></button></header><div class="wkf-title">
+<button class="wkf-ib" data-act="wk-prev" aria-label="Предыдущее упражнение" disabled><svg class="ic" aria-hidden="true"><use href="#i-left"/></svg></button>
+<div><div class="wkf-at">Упражнение 1 из 4</div><h2 class="wkf-name">Жим штанги лёжа</h2></div>
+<button class="wkf-ib" data-act="wk-next" aria-label="Следующее упражнение" disabled><svg class="ic" aria-hidden="true"><use href="#i-right"/></svg></button></div><div class="wkf-main">
+<div class="wkf-card run" id="wk-hero"><div class="wkf-cap wkf-live">Подход <b>1</b> из 4</div><b class="wkf-clock" data-from>0:42</b>
+<div class="wkf-aim"><span>цель</span> 60 кг × 8–10</div></div></div><div class="wkf-bar"><button class="wkf-go" data-act="wk-end">Закончил</button></div></div><div class="home"></div></div></figure><figure class="fr "><figcaption><b>3. Ввод: вес и повторы</b><span>Значения уже подставлены, правка — кнопками 72×72 без клавиатуры (шаг 1 и 2,5 кг). Тап по цифре — клавиатура.</span></figcaption>
+<div class="phone "><div class="sb"><span>9:41</span><i></i></div>
+<div class="wkf is-entry" data-wkx="1"><header class="wkf-top">
+<button class="wkf-ib" data-act="wk-back" aria-label="Свернуть тренировку"><svg class="ic" aria-hidden="true"><use href="#i-down"/></svg></button>
+<button class="wkf-ov" data-act="wk-overview" aria-label="Обзор тренировки"><span class="wkf-ov-row"><b>Грудь и спина</b><span class="wkf-ov-time">1:10</span></span><span class="wkf-segs"><i class="cur" style="--p:0%"></i><i class=""></i><i class=""></i><i class=""></i></span></button>
+<button class="wkf-ib" data-act="wk-more" aria-label="Ещё"><svg class="ic" aria-hidden="true"><use href="#i-more"/></svg></button></header><div class="wkf-title">
+<button class="wkf-ib" data-act="wk-prev" aria-label="Предыдущее упражнение" disabled><svg class="ic" aria-hidden="true"><use href="#i-left"/></svg></button>
+<div><div class="wkf-at">Упражнение 1 из 4</div><h2 class="wkf-name">Жим штанги лёжа</h2></div>
+<button class="wkf-ib" data-act="wk-next" aria-label="Следующее упражнение" disabled><svg class="ic" aria-hidden="true"><use href="#i-right"/></svg></button></div><div class="wkf-main">
+<div class="wkf-card entry"><div class="wkf-cap">Подход <b>1</b> · длился 0:48</div>
+<div class="wk-entry"><div class="st-field"><span>Повторы</span><div class="stepper">
+<button type="button" data-step="-1" aria-label="Меньше"><svg class="ic" aria-hidden="true"><use href="#i-minus"/></svg></button><input data-f="reps" inputmode="decimal" value="8" readonly aria-label="Повторы">
+<button type="button" data-step="1" aria-label="Больше"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg></button></div></div><div class="st-field"><span>Вес, кг</span><div class="stepper">
+<button type="button" data-step="-2.5" aria-label="Меньше"><svg class="ic" aria-hidden="true"><use href="#i-minus"/></svg></button><input data-f="weight" inputmode="decimal" value="60" readonly aria-label="Вес, кг">
+<button type="button" data-step="2.5" aria-label="Больше"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg></button></div></div></div></div>
+<div class="wkf-sets"><div class="wkf-set now"><small>пишем</small><b>1</b></div><div class="wkf-set todo"><b>2</b></div><div class="wkf-set todo"><b>3</b></div><div class="wkf-set todo"><b>4</b></div></div></div><div class="wkf-bar"><button class="wkf-2nd" data-act="wk-entry-cancel">Отмена</button><button class="wkf-go" data-act="wk-entry-save">Записать</button></div></div><div class="home"></div></div></figure><figure class="fr "><figcaption><b>4. Отдых</b><span>Кольцо и время, −30 / +30 / Пропустить по 64 px. Видно, что дальше. Записанный подход — в плитке, тап — исправить.</span></figcaption>
+<div class="phone "><div class="sb"><span>9:41</span><i></i></div>
+<div class="wkf " data-wkx="1"><header class="wkf-top">
+<button class="wkf-ib" data-act="wk-back" aria-label="Свернуть тренировку"><svg class="ic" aria-hidden="true"><use href="#i-down"/></svg></button>
+<button class="wkf-ov" data-act="wk-overview" aria-label="Обзор тренировки"><span class="wkf-ov-row"><b>Грудь и спина</b><span class="wkf-ov-time">2:40</span></span><span class="wkf-segs"><i class="cur" style="--p:25%"></i><i class=""></i><i class=""></i><i class=""></i></span></button>
+<button class="wkf-ib" data-act="wk-more" aria-label="Ещё"><svg class="ic" aria-hidden="true"><use href="#i-more"/></svg></button></header><div class="wkf-title">
+<button class="wkf-ib" data-act="wk-prev" aria-label="Предыдущее упражнение" disabled><svg class="ic" aria-hidden="true"><use href="#i-left"/></svg></button>
+<div><div class="wkf-at">Упражнение 1 из 4</div><h2 class="wkf-name">Жим штанги лёжа</h2></div>
+<button class="wkf-ib" data-act="wk-next" aria-label="Следующее упражнение" ><svg class="ic" aria-hidden="true"><use href="#i-right"/></svg></button></div><div class="wkf-main"><div class="wkf-card wk-rest " id="wk-rest">
+<div class="wk-dial"><svg class="wk-ring" viewBox="0 0 180 180" aria-hidden="true"><circle class="track" cx="90" cy="90" r="80"/>
+<circle class="val" cx="90" cy="90" r="80" stroke-dasharray="502.7" transform="rotate(-90 90 90)" data-rest-ring style="stroke-dashoffset:100.5"/></svg><div class="wk-dial-in"><span class="wk-dial-cap" data-rest-cap>Отдых</span><b class="wk-dial-time " data-rest>1:12</b></div></div>
+<div class="wk-rest-btns"><button data-act="wk-rest-minus">−30</button><button data-act="wk-rest-plus">+30</button><button data-act="wk-rest-skip">Пропустить</button></div>
+<div class="wkf-next"><span>Дальше:</span> <b>подход 2 из 4</b> · 60 кг × 8–10</div></div><div class="wkf-sets"><button class="wkf-set" data-act="wk-set"><small>1</small><b class="">60×8</b></button><div class="wkf-set now"><small>дальше</small><b>2</b></div><div class="wkf-set todo"><b>3</b></div><div class="wkf-set todo"><b>4</b></div></div></div><div class="wkf-bar"><button class="wkf-go" data-act="wk-start">Начать подход 2</button></div></div><div class="home"></div></div></figure><figure class="fr "><figcaption><b>5. Отдых закончился</b><span>Карточка меняет цвет, «Пора начинать», время идёт в плюс; звук и вибрация как сейчас. +30 даёт ещё 30 секунд.</span></figcaption>
+<div class="phone "><div class="sb"><span>9:41</span><i></i></div>
+<div class="wkf " data-wkx="1"><header class="wkf-top">
+<button class="wkf-ib" data-act="wk-back" aria-label="Свернуть тренировку"><svg class="ic" aria-hidden="true"><use href="#i-down"/></svg></button>
+<button class="wkf-ov" data-act="wk-overview" aria-label="Обзор тренировки"><span class="wkf-ov-row"><b>Грудь и спина</b><span class="wkf-ov-time">4:05</span></span><span class="wkf-segs"><i class="cur" style="--p:25%"></i><i class=""></i><i class=""></i><i class=""></i></span></button>
+<button class="wkf-ib" data-act="wk-more" aria-label="Ещё"><svg class="ic" aria-hidden="true"><use href="#i-more"/></svg></button></header><div class="wkf-title">
+<button class="wkf-ib" data-act="wk-prev" aria-label="Предыдущее упражнение" disabled><svg class="ic" aria-hidden="true"><use href="#i-left"/></svg></button>
+<div><div class="wkf-at">Упражнение 1 из 4</div><h2 class="wkf-name">Жим штанги лёжа</h2></div>
+<button class="wkf-ib" data-act="wk-next" aria-label="Следующее упражнение" ><svg class="ic" aria-hidden="true"><use href="#i-right"/></svg></button></div><div class="wkf-main"><div class="wkf-card wk-rest over" id="wk-rest">
+<div class="wk-dial"><svg class="wk-ring" viewBox="0 0 180 180" aria-hidden="true"><circle class="track" cx="90" cy="90" r="80"/>
+<circle class="val" cx="90" cy="90" r="80" stroke-dasharray="502.7" transform="rotate(-90 90 90)" data-rest-ring style="stroke-dashoffset:0.0"/></svg><div class="wk-dial-in"><span class="wk-dial-cap" data-rest-cap>Пора начинать</span><b class="wk-dial-time long" data-rest>+0:08</b></div></div>
+<div class="wk-rest-btns"><button data-act="wk-rest-minus">−30</button><button data-act="wk-rest-plus">+30</button><button data-act="wk-rest-skip">Пропустить</button></div>
+<div class="wkf-next"><span>Дальше:</span> <b>подход 2 из 4</b> · 60 кг × 8–10</div></div><div class="wkf-sets"><button class="wkf-set" data-act="wk-set"><small>1</small><b class="">60×8</b></button><div class="wkf-set now"><small>дальше</small><b>2</b></div><div class="wkf-set todo"><b>3</b></div><div class="wkf-set todo"><b>4</b></div></div></div><div class="wkf-bar"><button class="wkf-go" data-act="wk-start">Начать подход 2</button></div></div><div class="home"></div></div></figure>
+</div>
+
+  <h2>Другие упражнения и конец тренировки</h2>
+  <p class="lead">Автопереход, плохая сеть, упражнение на время, пропущенное, всё выполнено, пустая тренировка.</p>
+  <div class="frames" id="more">
+<figure class="fr "><figcaption><b>6. Переход к следующему упражнению</b><span>Цель выполнена — экран сам переходит к следующему: плашка «готово», отдых идёт, «Дальше» уже про новое упражнение.</span></figcaption>
+<div class="phone "><div class="sb"><span>9:41</span><i></i></div>
+<div class="wkf " data-wkx="1"><header class="wkf-top">
+<button class="wkf-ib" data-act="wk-back" aria-label="Свернуть тренировку"><svg class="ic" aria-hidden="true"><use href="#i-down"/></svg></button>
+<button class="wkf-ov" data-act="wk-overview" aria-label="Обзор тренировки"><span class="wkf-ov-row"><b>Грудь и спина</b><span class="wkf-ov-time">14:20</span></span><span class="wkf-segs"><i class="done"></i><i class="cur" style="--p:0%"></i><i class=""></i><i class=""></i></span></button>
+<button class="wkf-ib" data-act="wk-more" aria-label="Ещё"><svg class="ic" aria-hidden="true"><use href="#i-more"/></svg></button></header><div class="wkf-title">
+<button class="wkf-ib" data-act="wk-prev" aria-label="Предыдущее упражнение" ><svg class="ic" aria-hidden="true"><use href="#i-left"/></svg></button>
+<div><div class="wkf-at">Упражнение 2 из 4</div><h2 class="wkf-name">Подтягивания</h2></div>
+<button class="wkf-ib" data-act="wk-next" aria-label="Следующее упражнение" ><svg class="ic" aria-hidden="true"><use href="#i-right"/></svg></button></div><div class="wkf-main"><div class="wkf-done"><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg><span>Жим штанги лёжа — 4 из 4</span></div>
+<div class="wkf-card wk-rest " id="wk-rest">
+<div class="wk-dial"><svg class="wk-ring" viewBox="0 0 180 180" aria-hidden="true"><circle class="track" cx="90" cy="90" r="80"/>
+<circle class="val" cx="90" cy="90" r="80" stroke-dasharray="502.7" transform="rotate(-90 90 90)" data-rest-ring style="stroke-dashoffset:35.2"/></svg><div class="wk-dial-in"><span class="wk-dial-cap" data-rest-cap>Отдых</span><b class="wk-dial-time " data-rest>1:24</b></div></div>
+<div class="wk-rest-btns"><button data-act="wk-rest-minus">−30</button><button data-act="wk-rest-plus">+30</button><button data-act="wk-rest-skip">Пропустить</button></div>
+<div class="wkf-next"><span>Дальше:</span> <b>подход 1 из 3</b> · 8–12 повторов</div></div><div class="wkf-sets"><div class="wkf-set now"><small>дальше</small><b>1</b></div><div class="wkf-set todo"><b>2</b></div><div class="wkf-set todo"><b>3</b></div></div></div><div class="wkf-bar"><button class="wkf-go" data-act="wk-start">Начать подход</button></div></div><div class="home"></div></div></figure><figure class="fr "><figcaption><b>7. Середина упражнения, плохая сеть</b><span>Баннер сети сверху; неотправленный подход — штриховая плитка «ждёт сети». Отметка «↑ +2,5 кг» и заметка к упражнению.</span></figcaption>
+<div class="phone "><div class="sb"><span>9:41</span><i></i></div>
+<div class="net-banner" role="status"><svg class="ic" aria-hidden="true"><use href="#i-cloud"/></svg><span>Нет сети · 1 запись ждёт отправки</span></div>
+<div class="wkf " data-wkx="1"><header class="wkf-top">
+<button class="wkf-ib" data-act="wk-back" aria-label="Свернуть тренировку"><svg class="ic" aria-hidden="true"><use href="#i-down"/></svg></button>
+<button class="wkf-ov" data-act="wk-overview" aria-label="Обзор тренировки"><span class="wkf-ov-row"><b>Грудь и спина</b><span class="wkf-ov-time">24:10</span></span><span class="wkf-segs"><i class="done"></i><i class="skip"></i><i class="cur" style="--p:67%"></i><i class=""></i></span></button>
+<button class="wkf-ib" data-act="wk-more" aria-label="Ещё"><svg class="ic" aria-hidden="true"><use href="#i-more"/></svg></button></header><div class="wkf-title">
+<button class="wkf-ib" data-act="wk-prev" aria-label="Предыдущее упражнение" ><svg class="ic" aria-hidden="true"><use href="#i-left"/></svg></button>
+<div><div class="wkf-at">Упражнение 3 из 4</div><h2 class="wkf-name">Тяга штанги в наклоне</h2></div>
+<button class="wkf-ib" data-act="wk-next" aria-label="Следующее упражнение" ><svg class="ic" aria-hidden="true"><use href="#i-right"/></svg></button></div><div class="wkf-main">
+<div class="wkf-card"><div class="wkf-cap">Подход <b>3</b> из 3</div><div class="wkf-goal"><div><b class="wkf-num">50</b><span class="wkf-unit">кг</span></div><span class="wkf-x">×</span><div><b class="wkf-num">10</b><span class="wkf-unit">повторов</span></div></div>
+<span class="wkf-up">↑ +2,5 кг к прошлому разу</span>
+<div class="wkf-prev"><span>В прошлый раз · 3 дек.</span><b>47,5×10 · 47,5×10 · 47,5×9</b></div>
+<div class="wkf-note">Спина прямая, тянуть к поясу</div></div>
+<div class="wkf-sets"><button class="wkf-set" data-act="wk-set"><small>1</small><b class="">50×10</b></button><button class="wkf-set queued" data-act="wk-set"><b>50×10</b><small>ждёт сети</small></button><div class="wkf-set now"><small>сейчас</small><b>3</b></div></div></div><div class="wkf-bar"><button class="wkf-2nd" data-act="wk-manual"><svg class="ic" aria-hidden="true"><use href="#i-pen"/></svg>Записать без секундомера</button><button class="wkf-go" data-act="wk-start">Начать подход 3</button></div></div><div class="home"></div></div></figure><figure class="fr "><figcaption><b>8. Ввод: упражнение на время</b><span>Одно поле — секунды, подставлено время секундомера, шаг 5. Для «только повторы» так же одно поле; для дистанции — минуты и км.</span></figcaption>
+<div class="phone "><div class="sb"><span>9:41</span><i></i></div>
+<div class="wkf is-entry" data-wkx="1"><header class="wkf-top">
+<button class="wkf-ib" data-act="wk-back" aria-label="Свернуть тренировку"><svg class="ic" aria-hidden="true"><use href="#i-down"/></svg></button>
+<button class="wkf-ov" data-act="wk-overview" aria-label="Обзор тренировки"><span class="wkf-ov-row"><b>Грудь и спина</b><span class="wkf-ov-time">31:40</span></span><span class="wkf-segs"><i class="done"></i><i class="skip"></i><i class="done"></i><i class="cur" style="--p:0%"></i></span></button>
+<button class="wkf-ib" data-act="wk-more" aria-label="Ещё"><svg class="ic" aria-hidden="true"><use href="#i-more"/></svg></button></header><div class="wkf-title">
+<button class="wkf-ib" data-act="wk-prev" aria-label="Предыдущее упражнение" disabled><svg class="ic" aria-hidden="true"><use href="#i-left"/></svg></button>
+<div><div class="wkf-at">Упражнение 4 из 4</div><h2 class="wkf-name">Боковая планка</h2></div>
+<button class="wkf-ib" data-act="wk-next" aria-label="Следующее упражнение" disabled><svg class="ic" aria-hidden="true"><use href="#i-right"/></svg></button></div><div class="wkf-main">
+<div class="wkf-card entry"><div class="wkf-cap">Подход <b>1</b> из 3 · цель 0:45</div>
+<div class="wk-entry"><div class="st-field"><span>Секунды</span><div class="stepper">
+<button type="button" data-step="-5" aria-label="Меньше"><svg class="ic" aria-hidden="true"><use href="#i-minus"/></svg></button><input data-f="sec" inputmode="decimal" value="47" readonly aria-label="Секунды">
+<button type="button" data-step="5" aria-label="Больше"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg></button></div></div></div></div>
+<div class="wkf-sets"><div class="wkf-set now"><small>пишем</small><b>1</b></div><div class="wkf-set todo"><b>2</b></div><div class="wkf-set todo"><b>3</b></div></div></div><div class="wkf-bar"><button class="wkf-2nd" data-act="wk-entry-cancel">Отмена</button><button class="wkf-go" data-act="wk-entry-save">Записать</button></div></div><div class="home"></div></div></figure><figure class="fr "><figcaption><b>9. Последнее упражнение выполнено</b><span>Все цели закрыты — главная кнопка становится «Завершить тренировку» (откроет подтверждение с калориями). Можно сделать ещё подход.</span></figcaption>
+<div class="phone "><div class="sb"><span>9:41</span><i></i></div>
+<div class="wkf " data-wkx="1"><header class="wkf-top">
+<button class="wkf-ib" data-act="wk-back" aria-label="Свернуть тренировку"><svg class="ic" aria-hidden="true"><use href="#i-down"/></svg></button>
+<button class="wkf-ov" data-act="wk-overview" aria-label="Обзор тренировки"><span class="wkf-ov-row"><b>Грудь и спина</b><span class="wkf-ov-time">36:05</span></span><span class="wkf-segs"><i class="done"></i><i class="skip"></i><i class="done"></i><i class="done"></i></span></button>
+<button class="wkf-ib" data-act="wk-more" aria-label="Ещё"><svg class="ic" aria-hidden="true"><use href="#i-more"/></svg></button></header><div class="wkf-title">
+<button class="wkf-ib" data-act="wk-prev" aria-label="Предыдущее упражнение" ><svg class="ic" aria-hidden="true"><use href="#i-left"/></svg></button>
+<div><div class="wkf-at">Упражнение 4 из 4</div><h2 class="wkf-name">Боковая планка</h2></div>
+<button class="wkf-ib" data-act="wk-next" aria-label="Следующее упражнение" disabled><svg class="ic" aria-hidden="true"><use href="#i-right"/></svg></button></div><div class="wkf-main">
+<div class="wkf-card"><div class="wkf-big-ico"><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg></div><div class="wkf-h">Всё выполнено</div>
+<div class="wkf-tiles"><div><b>36:05</b><span>время</span></div><div><b>10</b><span>подходов</span></div><div><b>3 360</b><span>кг тоннаж</span></div></div></div>
+<div class="wkf-sets"><button class="wkf-set" data-act="wk-set"><small>1</small><b class="">0:47</b></button><button class="wkf-set" data-act="wk-set"><small>2</small><b class="">0:45</b></button><button class="wkf-set" data-act="wk-set"><small>3</small><b class="">0:40</b></button></div></div><div class="wkf-bar"><button class="wkf-2nd" data-act="wk-start"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg>Ещё подход</button><button class="wkf-go" data-act="wk-finish">Завершить тренировку</button></div></div><div class="home"></div></div></figure><figure class="fr "><figcaption><b>10. Пропущенное упражнение</b><span>Название зачёркнуто, сегмент в шапке штриховой. Одна кнопка — вернуть. Стрелки и обзор работают.</span></figcaption>
+<div class="phone "><div class="sb"><span>9:41</span><i></i></div>
+<div class="wkf skipped" data-wkx="1"><header class="wkf-top">
+<button class="wkf-ib" data-act="wk-back" aria-label="Свернуть тренировку"><svg class="ic" aria-hidden="true"><use href="#i-down"/></svg></button>
+<button class="wkf-ov" data-act="wk-overview" aria-label="Обзор тренировки"><span class="wkf-ov-row"><b>Грудь и спина</b><span class="wkf-ov-time">14:50</span></span><span class="wkf-segs"><i class="done"></i><i class="skip"></i><i class=""></i><i class=""></i></span></button>
+<button class="wkf-ib" data-act="wk-more" aria-label="Ещё"><svg class="ic" aria-hidden="true"><use href="#i-more"/></svg></button></header><div class="wkf-title">
+<button class="wkf-ib" data-act="wk-prev" aria-label="Предыдущее упражнение" ><svg class="ic" aria-hidden="true"><use href="#i-left"/></svg></button>
+<div><div class="wkf-at">Упражнение 2 из 4</div><h2 class="wkf-name">Подтягивания</h2></div>
+<button class="wkf-ib" data-act="wk-next" aria-label="Следующее упражнение" ><svg class="ic" aria-hidden="true"><use href="#i-right"/></svg></button></div><div class="wkf-main">
+<div class="wkf-card"><div class="wkf-big-ico quiet"><svg class="ic" aria-hidden="true"><use href="#i-skip"/></svg></div><div class="wkf-h">Упражнение пропущено</div><div class="wkf-p">3×8–12 · подходов нет</div></div></div><div class="wkf-bar"><button class="wkf-go" data-act="wk-unskip">Вернуть упражнение</button></div></div><div class="home"></div></div></figure><figure class="fr "><figcaption><b>11. Пустая тренировка</b><span>Нет упражнений — главная кнопка добавляет первое. Обзор в шапке открывается и здесь: там «Завершить».</span></figcaption>
+<div class="phone "><div class="sb"><span>9:41</span><i></i></div>
+<div class="wkf " data-wkx="1"><header class="wkf-top">
+<button class="wkf-ib" data-act="wk-back" aria-label="Свернуть тренировку"><svg class="ic" aria-hidden="true"><use href="#i-down"/></svg></button>
+<button class="wkf-ov" data-act="wk-overview" aria-label="Обзор тренировки"><span class="wkf-ov-row"><b>Грудь и спина</b><span class="wkf-ov-time">0:12</span></span><span class="wkf-segs"></span></button>
+<span></span></header><div class="wkf-main">
+<div class="wkf-card"><div class="wkf-big-ico quiet"><svg class="ic" aria-hidden="true"><use href="#i-dumbbell"/></svg></div><div class="wkf-h">Пока без упражнений</div><div class="wkf-p">Добавь первое — и начинай подход.</div></div></div><div class="wkf-bar"><button class="wkf-2nd" data-act="wk-coach"><svg class="ic" aria-hidden="true"><use href="#i-chat"/></svg>Спросить коуча</button><button class="wkf-go" data-act="wk-add-ex">Добавить упражнение</button></div></div><div class="home"></div></div></figure>
+</div>
+
+  <h2>Шиты</h2>
+  <p class="lead">Всё второстепенное — в двух местах: «Обзор» (вся тренировка) и «Ещё» (текущее упражнение и коуч).</p>
+  <div class="frames" id="sheets">
+<figure class="fr "><figcaption><b>12. Шит «Обзор тренировки»</b><span>Открывается тапом по шапке. Строки 68 px: тап — перейти к упражнению. Здесь же «Добавить упражнение» и «Завершить».</span></figcaption>
+<div class="phone "><div class="sb"><span>9:41</span><i></i></div>
+<div class="wkf " data-wkx="1"><header class="wkf-top">
+<button class="wkf-ib" data-act="wk-back" aria-label="Свернуть тренировку"><svg class="ic" aria-hidden="true"><use href="#i-down"/></svg></button>
+<button class="wkf-ov" data-act="wk-overview" aria-label="Обзор тренировки"><span class="wkf-ov-row"><b>Грудь и спина</b><span class="wkf-ov-time">24:10</span></span><span class="wkf-segs"><i class="done"></i><i class="skip"></i><i class="cur" style="--p:67%"></i><i class=""></i></span></button>
+<button class="wkf-ib" data-act="wk-more" aria-label="Ещё"><svg class="ic" aria-hidden="true"><use href="#i-more"/></svg></button></header><div class="wkf-title">
+<button class="wkf-ib" data-act="wk-prev" aria-label="Предыдущее упражнение" ><svg class="ic" aria-hidden="true"><use href="#i-left"/></svg></button>
+<div><div class="wkf-at">Упражнение 3 из 4</div><h2 class="wkf-name">Тяга штанги в наклоне</h2></div>
+<button class="wkf-ib" data-act="wk-next" aria-label="Следующее упражнение" ><svg class="ic" aria-hidden="true"><use href="#i-right"/></svg></button></div></div><div class="sheet"><div class="sheet-body">
+<div class="sh-head"><h2>Грудь и спина</h2><button class="wkf-ib" data-close aria-label="Закрыть"><svg class="ic" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+<div class="sh-stat"><span><b>24:10</b> идёт</span><span><b>6</b> из 10 подходов</span></div><div class="sh-bar"><i style="width:60%"></i></div>
+<button class="ov-row done" data-act="wk-pick" data-wkx="1"><span class="ov-n"><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg></span>
+<span class="ov-t"><span class="ov-name">Жим штанги лёжа</span><span class="ov-meta">60×8 · 60×8 · 60×8 · 60×7</span></span><span class="ov-cnt">4/4</span></button>
+<button class="ov-row skipped" data-act="wk-pick" data-wkx="2"><span class="ov-n">2</span>
+<span class="ov-t"><span class="ov-name">Подтягивания</span><span class="ov-meta">3×8–12</span></span><span class="ov-cnt muted">пропущено</span></button>
+<button class="ov-row on" data-act="wk-pick" data-wkx="3"><span class="ov-n">3</span>
+<span class="ov-t"><span class="ov-name">Тяга штанги в наклоне</span><span class="ov-meta">50×10 · 50×10 · цель 3×10 · 50 кг</span></span><span class="ov-cnt">2/3</span></button>
+<button class="ov-row " data-act="wk-pick" data-wkx="4"><span class="ov-n">4</span>
+<span class="ov-t"><span class="ov-name">Боковая планка</span><span class="ov-meta">3×0:45</span></span><span class="ov-cnt muted">0/3</span></button>
+<button class="sh-btn" data-act="wk-add-ex"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg>Добавить упражнение</button>
+<div class="sh-gap"></div>
+<button class="sh-btn strong" data-act="wk-finish">Завершить тренировку</button></div></div><div class="home"></div></div></figure><figure class="fr "><figcaption><b>13. Шит «Ещё»</b><span>Всё про текущее упражнение: техника, история, отдых, вопросы коучу, пропустить, убрать. Кнопки от 56 px, опасное — внизу отдельно.</span></figcaption>
+<div class="phone "><div class="sb"><span>9:41</span><i></i></div>
+<div class="wkf " data-wkx="1"><header class="wkf-top">
+<button class="wkf-ib" data-act="wk-back" aria-label="Свернуть тренировку"><svg class="ic" aria-hidden="true"><use href="#i-down"/></svg></button>
+<button class="wkf-ov" data-act="wk-overview" aria-label="Обзор тренировки"><span class="wkf-ov-row"><b>Грудь и спина</b><span class="wkf-ov-time">0:05</span></span><span class="wkf-segs"><i class="cur" style="--p:0%"></i><i class=""></i><i class=""></i><i class=""></i></span></button>
+<button class="wkf-ib" data-act="wk-more" aria-label="Ещё"><svg class="ic" aria-hidden="true"><use href="#i-more"/></svg></button></header><div class="wkf-title">
+<button class="wkf-ib" data-act="wk-prev" aria-label="Предыдущее упражнение" disabled><svg class="ic" aria-hidden="true"><use href="#i-left"/></svg></button>
+<div><div class="wkf-at">Упражнение 1 из 4</div><h2 class="wkf-name">Жим штанги лёжа</h2></div>
+<button class="wkf-ib" data-act="wk-next" aria-label="Следующее упражнение" ><svg class="ic" aria-hidden="true"><use href="#i-right"/></svg></button></div><div class="wkf-main">
+<div class="wkf-card"><div class="wkf-cap">Подход <b>1</b> из 4</div><div class="wkf-goal"><div><b class="wkf-num">60</b><span class="wkf-unit">кг</span></div><span class="wkf-x">×</span><div><b class="wkf-num">8–10</b><span class="wkf-unit">повторов</span></div></div>
+<div class="wkf-prev"><span>В прошлый раз · 3 дек.</span><b>60×8 · 60×8 · 60×7</b></div></div>
+<div class="wkf-sets"><div class="wkf-set now"><small>сейчас</small><b>1</b></div><div class="wkf-set todo"><b>2</b></div><div class="wkf-set todo"><b>3</b></div><div class="wkf-set todo"><b>4</b></div></div></div><div class="wkf-bar"><button class="wkf-2nd" data-act="wk-manual"><svg class="ic" aria-hidden="true"><use href="#i-pen"/></svg>Записать без секундомера</button><button class="wkf-go" data-act="wk-start">Начать подход</button></div></div><div class="sheet"><div class="sheet-body">
+<div class="sh-head"><h2>Жим штанги лёжа</h2><button class="wkf-ib" data-close aria-label="Закрыть"><svg class="ic" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+<div class="sh-grid c2 tall"><button data-ex-card><svg class="ic" aria-hidden="true"><use href="#i-bulb"/></svg>Техника и рекорды</button><button data-we-history><svg class="ic" aria-hidden="true"><use href="#i-chart"/></svg>История</button></div>
+<div class="sh-label"><span>Отдых между подходами</span><b>1:30</b></div>
+<div class="sh-grid c4"><button data-rest-set class="">30 сек</button><button data-rest-set class="">45 сек</button><button data-rest-set class="">1 мин</button><button data-rest-set class="on">1:30</button><button data-rest-set class="">2 мин</button><button data-rest-set class="">3 мин</button><button data-rest-set class="">4 мин</button></div>
+<div class="sh-label"><span>Спросить коуча</span></div>
+<div class="sh-grid c2"><button data-act="wk-ask">Какой вес?</button><button data-act="wk-ask">Чем заменить?</button><button data-act="wk-ask">Отдых?</button><button data-act="wk-coach"><svg class="ic" aria-hidden="true"><use href="#i-chat"/></svg>Свой вопрос</button></div>
+<div class="sh-gap"></div>
+<button class="sh-btn" data-we-skip><svg class="ic" aria-hidden="true"><use href="#i-skip"/></svg>Пропустить упражнение</button>
+<button class="sh-btn danger" data-we-del><svg class="ic" aria-hidden="true"><use href="#i-trash"/></svg>Убрать из тренировки</button></div></div><div class="home"></div></div></figure>
+</div>
+
+  <h2>Маленький экран 320×568</h2>
+  <p class="lead">Те же зоны, меньше отступы и цифры; кнопки не ниже 56 px, главная — 64 px.</p>
+  <div class="frames" id="small">
+<figure class="fr w320"><figcaption><b>14. 320×568: готов к подходу</b><span>Цифры 50 px, главная кнопка 64 px, плитки 56 px.</span></figcaption>
+<div class="phone s320"><div class="sb"><span>9:41</span><i></i></div>
+<div class="wkf " data-wkx="1"><header class="wkf-top">
+<button class="wkf-ib" data-act="wk-back" aria-label="Свернуть тренировку"><svg class="ic" aria-hidden="true"><use href="#i-down"/></svg></button>
+<button class="wkf-ov" data-act="wk-overview" aria-label="Обзор тренировки"><span class="wkf-ov-row"><b>Грудь и спина</b><span class="wkf-ov-time">0:05</span></span><span class="wkf-segs"><i class="cur" style="--p:0%"></i><i class=""></i><i class=""></i><i class=""></i></span></button>
+<button class="wkf-ib" data-act="wk-more" aria-label="Ещё"><svg class="ic" aria-hidden="true"><use href="#i-more"/></svg></button></header><div class="wkf-title">
+<button class="wkf-ib" data-act="wk-prev" aria-label="Предыдущее упражнение" disabled><svg class="ic" aria-hidden="true"><use href="#i-left"/></svg></button>
+<div><div class="wkf-at">Упражнение 1 из 4</div><h2 class="wkf-name">Жим штанги лёжа</h2></div>
+<button class="wkf-ib" data-act="wk-next" aria-label="Следующее упражнение" ><svg class="ic" aria-hidden="true"><use href="#i-right"/></svg></button></div><div class="wkf-main">
+<div class="wkf-card"><div class="wkf-cap">Подход <b>1</b> из 4</div><div class="wkf-goal"><div><b class="wkf-num">60</b><span class="wkf-unit">кг</span></div><span class="wkf-x">×</span><div><b class="wkf-num">8–10</b><span class="wkf-unit">повторов</span></div></div>
+<div class="wkf-prev"><span>В прошлый раз · 3 дек.</span><b>60×8 · 60×8 · 60×7</b></div></div>
+<div class="wkf-sets"><div class="wkf-set now"><small>сейчас</small><b>1</b></div><div class="wkf-set todo"><b>2</b></div><div class="wkf-set todo"><b>3</b></div><div class="wkf-set todo"><b>4</b></div></div></div><div class="wkf-bar"><button class="wkf-2nd" data-act="wk-manual"><svg class="ic" aria-hidden="true"><use href="#i-pen"/></svg>Записать без секундомера</button><button class="wkf-go" data-act="wk-start">Начать подход</button></div></div><div class="home"></div></div></figure><figure class="fr w320"><figcaption><b>15. 320×568: ввод</b><span>Степперы 64×64; плитки подходов на время ввода скрыты.</span></figcaption>
+<div class="phone s320"><div class="sb"><span>9:41</span><i></i></div>
+<div class="wkf is-entry" data-wkx="1"><header class="wkf-top">
+<button class="wkf-ib" data-act="wk-back" aria-label="Свернуть тренировку"><svg class="ic" aria-hidden="true"><use href="#i-down"/></svg></button>
+<button class="wkf-ov" data-act="wk-overview" aria-label="Обзор тренировки"><span class="wkf-ov-row"><b>Грудь и спина</b><span class="wkf-ov-time">1:10</span></span><span class="wkf-segs"><i class="cur" style="--p:0%"></i><i class=""></i><i class=""></i><i class=""></i></span></button>
+<button class="wkf-ib" data-act="wk-more" aria-label="Ещё"><svg class="ic" aria-hidden="true"><use href="#i-more"/></svg></button></header><div class="wkf-title">
+<button class="wkf-ib" data-act="wk-prev" aria-label="Предыдущее упражнение" disabled><svg class="ic" aria-hidden="true"><use href="#i-left"/></svg></button>
+<div><div class="wkf-at">Упражнение 1 из 4</div><h2 class="wkf-name">Жим штанги лёжа</h2></div>
+<button class="wkf-ib" data-act="wk-next" aria-label="Следующее упражнение" disabled><svg class="ic" aria-hidden="true"><use href="#i-right"/></svg></button></div><div class="wkf-main">
+<div class="wkf-card entry"><div class="wkf-cap">Подход <b>1</b> · длился 0:48</div>
+<div class="wk-entry"><div class="st-field"><span>Повторы</span><div class="stepper">
+<button type="button" data-step="-1" aria-label="Меньше"><svg class="ic" aria-hidden="true"><use href="#i-minus"/></svg></button><input data-f="reps" inputmode="decimal" value="8" readonly aria-label="Повторы">
+<button type="button" data-step="1" aria-label="Больше"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg></button></div></div><div class="st-field"><span>Вес, кг</span><div class="stepper">
+<button type="button" data-step="-2.5" aria-label="Меньше"><svg class="ic" aria-hidden="true"><use href="#i-minus"/></svg></button><input data-f="weight" inputmode="decimal" value="60" readonly aria-label="Вес, кг">
+<button type="button" data-step="2.5" aria-label="Больше"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg></button></div></div></div></div>
+<div class="wkf-sets"><div class="wkf-set now"><small>пишем</small><b>1</b></div><div class="wkf-set todo"><b>2</b></div><div class="wkf-set todo"><b>3</b></div><div class="wkf-set todo"><b>4</b></div></div></div><div class="wkf-bar"><button class="wkf-2nd" data-act="wk-entry-cancel">Отмена</button><button class="wkf-go" data-act="wk-entry-save">Записать</button></div></div><div class="home"></div></div></figure>
+</div>
+
+  <h2>Спецификация для разработки</h2>
+  <div class="spec">
+    <h3>1. Структура экрана</h3>
+    <p>Корень <code>.wkf</code> — колонка на всю высоту (<code>height: 100dvh</code> минус safe-area), страница не скроллится. На корне <code>data-wkx="{id активного}"</code>, чтобы существующий обработчик кликов находил упражнение через <code>closest("[data-wkx]")</code>.</p>
+<pre>#net-slot            баннер сети (как сейчас, над шапкой)
+.wkf-top     56 px   [свернуть 56×56] [обзор: название · общий таймер · сегменты прогресса] [ещё 56×56]
+.wkf-title   ≥56 px  [‹ 56×56] «Упражнение 1 из 4» + название 24/800, до 2 строк [› 56×56]
+.wkf-main    flex:1  карточка состояния (.wkf-card) + плитки подходов (.wkf-sets); overflow-y:auto как страховка
+.wkf-bar             [вторичная 56 px, если есть] + [главная 72 px], отступ 8 px между ними, 12 px + safe-area снизу</pre>
+    <p>Сегменты в кнопке обзора — по одному на упражнение: залит — цель выполнена, обводка с заливкой на долю — текущее, штрих — пропущено.</p>
+
+    <h3>2. Состояния (что в середине и в баре)</h3>
+    <table>
+      <tr><th>Состояние</th><th>Условие (как сейчас)</th><th>Середина</th><th>Бар</th></tr>
+      <tr><td>Готов</td><td>нет <code>setStart</code>, <code>entry</code>, <code>restUntil</code></td><td>«Подход N из M», цель цифрами 64 px, «↑ +2,5 кг», «В прошлый раз · дата» и подходы 19 px, заметка; плитки подходов</td><td>«Записать без секундомера» · <b>Начать подход</b></td></tr>
+      <tr><td>Идёт подход</td><td><code>wkUi.setStart</code></td><td>секундомер 128 px (<code>data-from</code>), цель строкой 22 px; стрелки ‹ › выключены</td><td><b>Закончил</b></td></tr>
+      <tr><td>Ввод</td><td><code>wkUi.entry</code></td><td><code>.wk-entry</code> из <code>entryFields()</code>: степперы 72×72, значение 56 px; плитки подходов</td><td>«Отмена» · <b>Записать</b></td></tr>
+      <tr><td>Отдых</td><td><code>wkUi.restUntil</code> в будущем</td><td>кольцо 200 px, время 72 px, −30 / +30 / Пропустить по 64 px, «Дальше: подход…»</td><td><b>Начать подход N</b></td></tr>
+      <tr><td>Отдых кончился</td><td><code>restUntil</code> в прошлом</td><td>то же, карточка <code>.over</code> (accent-soft), «Пора начинать», «+0:08»; звук и вибрация как сейчас</td><td><b>Начать подход N</b></td></tr>
+      <tr><td>Автопереход</td><td><code>saveEntry</code> сменил <code>wkUi.active</code></td><td>экран уже следующего упражнения + плашка «✓ Жим штанги лёжа — 4 из 4» + отдых</td><td><b>Начать подход</b></td></tr>
+      <tr><td>Всё выполнено</td><td>новое: у всех непропущенных <code>setsDone</code></td><td>галочка, три плитки (время, подходы, тоннаж — как в <code>openWorkoutFinish</code>)</td><td>«Ещё подход» · <b>Завершить тренировку</b></td></tr>
+      <tr><td>Пропущено</td><td><code>x.skipped</code></td><td>название зачёркнуто, «Упражнение пропущено»</td><td><b>Вернуть упражнение</b></td></tr>
+      <tr><td>Пусто</td><td><code>!wk.exercises.length</code></td><td>«Пока без упражнений»; строки названия нет</td><td>«Спросить коуча» · <b>Добавить упражнение</b></td></tr>
+    </table>
+    <p>По типу упражнения цель и ввод: weight_reps — вес × повторы, два степпера (шаг 2,5 и 1); reps — одно число повторов; time — секунды (шаг 5, подставлен секундомер); distance — минуты и км, кнопки «Начать» / «Записать вручную» — тексты как сейчас. Без цели по подходам плитки показывают только сделанные подходы, подпись — «Подход N».</p>
+
+    <h3>3. Действия: существующие data-act</h3>
+    <table>
+      <tr><th>Элемент</th><th>data-act / атрибут</th><th>Замечание</th></tr>
+      <tr><td>Свернуть (шеврон вниз, слева в шапке)</td><td><code>wk-back</code></td><td>шеврон вниз вместо «‹», чтобы не путать с «предыдущее упражнение»</td></tr>
+      <tr><td>Начать подход / Начать подход N / Ещё подход</td><td><code>wk-start</code></td><td>как сейчас, сбрасывает отдых</td></tr>
+      <tr><td>Закончил</td><td><code>wk-end</code></td><td></td></tr>
+      <tr><td>Записать</td><td><code>wk-entry-save</code></td><td><code>saveEntry</code> читает <code>.wk-entry</code> — класс и <code>data-f</code> сохранены</td></tr>
+      <tr><td>Отмена</td><td><code>wk-entry-cancel</code></td><td></td></tr>
+      <tr><td>Записать без секундомера</td><td><code>wk-manual</code></td><td>бывшее «Добавить подход вручную»</td></tr>
+      <tr><td>−30 / +30 / Пропустить</td><td><code>wk-rest-minus</code> / <code>wk-rest-plus</code> / <code>wk-rest-skip</code></td><td>хуки тика те же: <code>#wk-rest</code>, <code>data-rest</code>, <code>data-rest-ring</code>, <code>data-rest-cap</code></td></tr>
+      <tr><td>Плитка сделанного подхода</td><td><code>wk-set</code> + <code>data-key</code></td><td>открывает <code>openSetEditor</code>; в шите те же крупные степперы; неотправленный — штриховая рамка и «ждёт сети»</td></tr>
+      <tr><td>Вернуть упражнение</td><td><code>wk-unskip</code></td><td></td></tr>
+      <tr><td>Завершить тренировку (обзор, «всё выполнено»)</td><td><code>wk-finish</code></td><td>открывает <code>openWorkoutFinish</code> как сейчас</td></tr>
+      <tr><td>Добавить упражнение (обзор, пустой экран)</td><td><code>wk-add-ex</code></td><td></td></tr>
+      <tr><td>Строка упражнения в обзоре</td><td><code>wk-pick</code> + <code>data-wkx</code></td><td>та же проверка «Сначала закончи подход»; после выбора шит закрыть</td></tr>
+      <tr><td>Какой вес? / Чем заменить? / Отдых? («Ещё»)</td><td><code>wk-ask</code> + <code>data-q</code>, <code>data-name</code></td><td>фильтр по measure как в <code>WK_ASKS</code></td></tr>
+      <tr><td>Свой вопрос («Ещё»), Спросить коуча (пустой экран)</td><td><code>wk-coach</code></td><td></td></tr>
+      <tr><td>Техника и рекорды («Ещё»)</td><td><code>data-ex-card</code>, <code>data-ex-name</code>, <code>data-ex-measure</code></td><td>без изменений</td></tr>
+      <tr><td>История, отдых, пропустить, убрать («Ещё»)</td><td><code>data-we-history</code>, <code>data-rest-set</code>, <code>data-we-skip</code>, <code>data-we-del</code></td><td>обработчики <code>sheetBody</code> без изменений</td></tr>
+    </table>
+
+    <h3>4. Новые действия</h3>
+    <table>
+      <tr><th>Элемент</th><th>data-act</th><th>Что делает</th></tr>
+      <tr><td>Кнопка в центре шапки</td><td class="new"><code>wk-overview</code></td><td>шит «Обзор тренировки»: общий таймер, «6 из 10 подходов» (без пропущенных), строки упражнений 68 px (номер / галочка, название, сделанное или цель, счёт), «Добавить упражнение», «Завершить тренировку»</td></tr>
+      <tr><td>«…» справа в шапке</td><td class="new"><code>wk-more</code></td><td>заменяет <code>wk-menu</code>: <code>openExerciseMenu(active)</code>, в который добавлены вопросы коучу и «Свой вопрос». При пустой тренировке кнопка скрыта</td></tr>
+      <tr><td>Стрелки ‹ › у названия</td><td class="new"><code>wk-prev</code> / <code>wk-next</code></td><td>соседнее упражнение по порядку списка (включая пропущенные), логика <code>wk-pick</code>. На краях и пока идёт подход или ввод — <code>disabled</code></td></tr>
+    </table>
+    <ul>
+      <li>Клики по <code>wk-pick</code>, <code>wk-ask</code>, <code>wk-coach</code>, <code>wk-add-ex</code>, <code>wk-finish</code> теперь приходят из шита: слушатель <code>wk-*</code> сейчас висит на <code>app</code>, его нужно продублировать на <code>sheetBody</code> (или вынести в общую функцию).</li>
+      <li>Плашка «✓ … — 4 из 4» после автоперехода: новое поле <code>wkUi.justDone = id</code>, ставится в <code>saveEntry</code> при <code>moved</code>, сбрасывается на <code>wk-start</code>, <code>wk-rest-skip</code>, <code>wk-pick</code>.</li>
+      <li>Свайпа между упражнениями нет: рядом степперы и кольцо, риск случайного перелистывания. Только стрелки и обзор.</li>
+    </ul>
+
+    <h3>5. Что уходит с основного экрана</h3>
+    <ul>
+      <li>Список карточек всех упражнений → шит «Обзор».</li>
+      <li>«Техника и рекорды», чипы вопросов коучу, «Спросить коуча по тренировке», «…» на каждой карточке → шит «Ещё».</li>
+      <li>«Добавить упражнение» и «Завершить» из шапки и низа списка → шит «Обзор»; «Завершить» ещё и главная кнопка, когда всё выполнено.</li>
+      <li>Строки будущих подходов «цель 60 кг × 8–10» → одна крупная цель + плитки с номерами.</li>
+      <li>Группа мышц под названием, липкий блок таймера, <code>wkReveal</code> и <code>.wk-bar-space</code> — не нужны: скролла нет.</li>
+    </ul>
+
+    <h3>6. Размеры</h3>
+    <table>
+      <tr><th>Элемент</th><th>375 px</th><th>320 px</th></tr>
+      <tr><td>Главная кнопка <code>.wkf-go</code></td><td>72 px, шрифт 22/800, радиус 22</td><td>64 px, шрифт 20</td></tr>
+      <tr><td>Вторичная <code>.wkf-2nd</code>, кнопки шапки и стрелки</td><td>56 px</td><td>56 px</td></tr>
+      <tr><td>Степпер − / +</td><td>72×72, значение 56/800</td><td>64×64, значение 46</td></tr>
+      <tr><td>−30 / +30 / Пропустить</td><td>64 px высотой</td><td>64 px</td></tr>
+      <tr><td>Плитка подхода</td><td>64 px, 4 в ряд, зазор 8</td><td>56 px</td></tr>
+      <tr><td>Цель</td><td>64/800 (от 5 знаков — 52)</td><td>50</td></tr>
+      <tr><td>Секундомер подхода / таймер отдыха</td><td>128 / 72 (длинное время — 96 / 56)</td><td>104 / 56, кольцо 148</td></tr>
+      <tr><td>Строки и кнопки шитов</td><td>56–68 px, зазор 8</td><td>то же</td></tr>
+    </table>
+    <p>Между любыми двумя целями нажатия — не меньше 8 px. Опасные действия («Убрать из тренировки», «Завершить») не стоят рядом с частыми и требуют подтверждения, как сейчас.</p>
+
+    <h3>7. Клавиатура</h3>
+    <ul>
+      <li>Основной ввод — степперами, клавиатура не нужна: значения подставляет <code>entryDefaults()</code>.</li>
+      <li>Значение остаётся <code>&lt;input inputmode&gt;</code>: тап по цифре открывает клавиатуру. На это время <code>html.wk-typing</code> (селектор поменять на <code>.wkf .wk-entry</code>) скрывает <code>.wkf-title</code>, <code>.wkf-sets</code> и <code>.wkf-bar</code>; Enter снимает фокус — как сейчас.</li>
+    </ul>
+
+    <h3>8. Темы</h3>
+    <ul>
+      <li>Все цвета — существующие токены: <code>--bg</code>, <code>--card</code>, <code>--track</code>, <code>--line</code>, <code>--text</code>, <code>--muted</code>, <code>--accent</code>, <code>--accent-ink</code>, <code>--on-accent</code>, <code>--accent-soft</code>, <code>--danger</code>, <code>--over</code>, <code>--over-soft</code>. Шрифт системный, <code>tabular-nums</code>.</li>
+      <li>Сейчас <code>html.gym</code> всегда тёмный, поэтому в приложении экран будет тёмным. Светлый вариант в макете собран на токенах <code>:root</code> из <code>style.css</code> и показывает, что вёрстка от темы не зависит.</li>
+    </ul>
+
+    <h3>9. Что решить до разработки</h3>
+    <ul>
+      <li>«Завершить» больше не видно в шапке: два тапа через «Обзор». Если это неудобно — вернуть текстовой кнопкой вместо «…», а «Ещё» перенести к названию.</li>
+      <li>Отмены идущего подхода нет и сейчас («Закончил» → «Отмена»); макет этого не меняет.</li>
+    </ul>
+  </div>
+</div>
+
+
+</body>
+</html>

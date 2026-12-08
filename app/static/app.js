@@ -3400,11 +3400,14 @@ function restFrac(now = Date.now()) {
 
 function tickClocks() {
   const now = Date.now();
-  for (const el of document.querySelectorAll("[data-from]")) el.textContent = clock(now - Number(el.dataset.from));
+  for (const el of document.querySelectorAll("[data-from]")) {
+    el.textContent = clock(now - Number(el.dataset.from));
+    if (el.classList.contains("wkf-clock")) { el.classList.toggle("long", el.textContent.length === 5); el.classList.toggle("xlong", el.textContent.length > 5); }
+  }
   if (!wk || !wkUi.restUntil) return;
   const left = wkUi.restUntil - now;
   const text = left > 0 ? clock(left + 999) : `+${clock(-left)}`;
-  for (const el of document.querySelectorAll("[data-rest]")) { el.textContent = text; el.classList.toggle("long", text.length > 4); }
+  for (const el of document.querySelectorAll("[data-rest]")) { el.textContent = text; el.classList.toggle("long", text.length === 5); el.classList.toggle("xlong", text.length > 5); }
   const ring = $("[data-rest-ring]");
   if (ring) ring.style.strokeDashoffset = (HERO_C * (1 - restFrac(now))).toFixed(1);
   const cap = $("[data-rest-cap]");
@@ -3525,9 +3528,6 @@ function targetText(x) {
   return [count, m === "weight_reps" && x.target_weight_kg != null && `${dec(x.target_weight_kg)} кг`].filter(Boolean).join(" · ");
 }
 
-const previousText = (x) => (x.previous?.length
-  ? `${x.previous.map((st) => setText(x.exercise.measure, st)).join(", ")}${x.previous_date ? ` (${shortDate(x.previous_date)})` : ""}` : "");
-
 // The entry fields, shared by the panel after «Закончил» and the set editor sheet.
 function entryFields(m, v) {
   const field = (f, label, value, step, mode = "numeric", extra = "") => `<div class="st-field"><span class="muted small">${label}</span>
@@ -3589,59 +3589,6 @@ function entryDefaults(x, entry) {
   };
 }
 
-// One set as a row of the active card: «60 кг × 8».
-function setRowText(m, st) {
-  if (m === "weight_reps") return st.weight_kg != null ? `${dec(st.weight_kg)} кг × ${st.reps ?? "–"}` : `${st.reps ?? "–"} повт.`;
-  if (m === "reps") return `${st.reps ?? "–"} повт.`;
-  return setText(m, st);
-}
-// A set still to do, read from the exercise's target: «цель 60 кг × 8–12».
-function targetRowText(x) {
-  const m = x.exercise.measure;
-  const reps = x.reps_min != null && x.reps_max != null && x.reps_min !== x.reps_max ? `${x.reps_min}–${x.reps_max}` : x.reps_max ?? x.reps_min;
-  let t = "";
-  if (m === "weight_reps") t = [x.target_weight_kg != null && `${dec(x.target_weight_kg)} кг`, reps != null && (x.target_weight_kg != null ? `× ${reps}` : `${reps} повт.`)].filter(Boolean).join(" ");
-  else if (m === "reps") t = reps != null ? `${reps} повт.` : "";
-  else if (m === "time") t = x.target_seconds != null ? clock(x.target_seconds * 1000) : "";
-  return t ? `цель ${t}` : "";
-}
-const setsDone = (x) => x.target_sets && x.sets.length >= x.target_sets;
-
-function exerciseCard(x, active) {
-  const m = x.exercise.measure, n = x.sets.length;
-  const meta = x.skipped ? '<span class="badge">пропущено</span>'
-    : n ? `${x.target_sets ? `${n}/${x.target_sets}` : `${n} ${setsWord(n)}`}: ${x.sets.map((st) => setText(m, st)).join(" · ")}`
-      : esc(targetText(x) || x.exercise.muscle);
-  const met = !x.skipped && setsDone(x) ? `<span class="wk-met" title="Все подходы сделаны">${ICONS.check}</span>` : "";
-  const head = `<div class="wkx-head" data-act="wk-pick" role="button" tabindex="0">
-    <div class="grow"><b>${esc(x.exercise.name)}</b><div class="muted small">${active ? esc(x.exercise.muscle) : meta}</div></div>
-    ${met}<button class="ghost" data-act="wk-menu" aria-label="Действия с упражнением">${ICONS.more}</button>
-  </div>`;
-  if (!active) return `<div class="card wkx ${x.skipped ? "skipped" : ""}" data-wkx="${x.id}">${head}</div>`;
-  const target = targetText(x), prev = previousText(x);
-  const busyHere = wkBusyWe() === x.id;
-  // Done sets as rows; with a target, the ones still to do as grey rows under them.
-  const todo = !x.skipped && x.target_sets > n ? x.target_sets - n : 0;
-  const goal = todo ? targetRowText(x) : "";
-  const rows = n || todo ? `<div class="wk-rows">
-    ${x.target_sets ? `<div class="wk-count small"><b>${n} из ${x.target_sets}</b> <span class="muted">${plural(x.target_sets, "подхода", "подходов", "подходов")}</span></div>` : ""}
-    ${x.sets.map((st, i) => `<button class="wk-row ${st.queued ? "queued" : ""}" data-act="wk-set" data-key="${esc(st.client_key)}">
-      <span class="wk-row-n">${i + 1}</span><span class="grow">${setRowText(m, st)}</span>${st.queued ? '<span class="muted small">ждёт сети</span>' : ""}</button>`).join("")}
-    ${Array.from({ length: todo }, (_, i) => `<div class="wk-row todo ${i === 0 && busyHere ? "now" : ""}">
-      <span class="wk-row-n">${n + i + 1}</span><span class="grow">${i === 0 && busyHere ? (wkUi.entry ? "записываем" : "идёт") : esc(goal)}</span></div>`).join("")}
-  </div>` : "";
-  const entry = busyHere && wkUi.entry && !x.skipped ? `<div class="wk-entry">${entryFields(m, entryDefaults(x, wkUi.entry))}</div>` : "";
-  return `<div class="card wkx on ${x.skipped ? "skipped" : ""}" data-wkx="${x.id}">${head}
-    ${target ? `<div class="small wkx-line"><span class="muted">Цель:</span> ${esc(target)}${x.progress ? ` ${upMark(x.progress.step, " к прошлому разу")}` : ""}</div>` : ""}
-    ${x.note ? `<div class="small muted wkx-line wkx-note">${esc(x.note)}</div>` : ""}
-    ${prev ? `<div class="small muted wkx-line">В прошлый раз: ${esc(prev)}</div>` : ""}
-    <button class="link wkx-how with-ico" data-ex-card="${x.exercise.id}" data-ex-name="${esc(x.exercise.name)}" data-ex-measure="${m}">${ICONS.bulb}Техника и рекорды</button>
-    ${x.skipped ? "" : `<div class="wkx-asks">${WK_ASKS.filter((q) => !q[2] || q[2] === m).map((q) =>
-      `<button class="chip" data-act="wk-ask" data-q="${WK_ASKS.indexOf(q)}" data-name="${esc(x.exercise.name)}">${q[0]}</button>`).join("")}</div>`}
-    ${rows}${entry}
-  </div>`;
-}
-
 // Questions to the coach between sets, one tap each: [chip, the message, the only measure it suits].
 const WK_ASKS = [
   ["Какой вес?", (n) => `Какой вес взять сейчас в упражнении «${n}»?`, "weight_reps"],
@@ -3649,87 +3596,207 @@ const WK_ASKS = [
   ["Отдых?", (n) => `Сколько отдыхать между подходами в упражнении «${n}»?`],
 ];
 
-// The one thing to do now, at the bottom within reach of the thumb; the second one quieter above it.
-function workoutBar(x) {
-  if (!x) return "";
-  const m = x.exercise.measure, n = x.sets.length, busyHere = wkBusyWe() === x.id;
-  let main, extra = "";
-  if (x.skipped) main = `<button class="primary" data-act="wk-unskip">Вернуть упражнение</button>`;
-  else if (busyHere && wkUi.entry) {
-    main = `<button class="primary" data-act="wk-entry-save">Записать</button>`;
-    extra = `<button class="link" data-act="wk-entry-cancel">Отмена</button>`;
-  } else if (busyHere && wkUi.setStart) main = `<button class="primary" data-act="wk-end">Закончил</button>`;
-  else {
-    main = `<button class="primary" data-act="wk-start">${m === "distance" ? "Начать" : n ? "Начать следующий подход" : "Начать подход"}</button>`;
-    extra = `<button class="link" data-act="wk-manual">${m === "distance" ? "Записать вручную" : "Добавить подход вручную"}</button>`;
-  }
-  return `<div class="wk-bar" data-wkx="${x.id}">${extra}${main}</div>`;
+// ---- one exercise on the whole screen: big numbers, big buttons, nothing to aim at with shaking hands ----
+
+const setsDone = (x) => x.target_sets && x.sets.length >= x.target_sets;
+// Every exercise not skipped has its target sets: «Всё выполнено» instead of another rest.
+const wkAllDone = () => wk.exercises.some((x) => !x.skipped) && wk.exercises.every((x) => x.skipped || setsDone(x));
+const repsRange = (x) => (x.reps_min != null && x.reps_max != null && x.reps_min !== x.reps_max ? `${x.reps_min}–${x.reps_max}` : x.reps_max ?? x.reps_min);
+
+// A set still to do, read from the exercise's target: «60 кг × 8–12».
+function targetRowText(x) {
+  const m = x.exercise.measure, reps = repsRange(x);
+  if (m === "weight_reps") return [x.target_weight_kg != null && `${dec(x.target_weight_kg)} кг`, reps != null && (x.target_weight_kg != null ? `× ${reps}` : `${reps} повт.`)].filter(Boolean).join(" ");
+  if (m === "reps") return reps != null ? `${reps} повт.` : "";
+  if (m === "time") return x.target_seconds != null ? clock(x.target_seconds * 1000) : "";
+  return targetText(x);
 }
 
-// The big block under the header: the set's stopwatch while it runs, else the rest while it lasts.
-function workoutHero() {
-  const ringSvg = (cls, attrs = "") => `<svg class="wk-ring ${cls}" viewBox="0 0 180 180" aria-hidden="true">
-    <circle class="track" cx="90" cy="90" r="${HERO_R}"/>
-    <circle class="val" cx="90" cy="90" r="${HERO_R}" stroke-dasharray="${HERO_C.toFixed(1)}" transform="rotate(-90 90 90)" ${attrs}/></svg>`;
-  if (wkUi.setStart) {
-    const x = wk.exercises.find((o) => o.id === wkUi.setWe);
-    return `<div class="card wk-hero run" id="wk-hero">
-      <div class="wk-dial">${ringSvg("pulse")}<div class="wk-dial-in"><span class="wk-dial-cap">Подход ${(x?.sets.length || 0) + 1}</span>
-        <b class="wk-dial-time" data-from="${wkUi.setStart}">${clock(Date.now() - wkUi.setStart)}</b></div></div>
-      ${x ? `<div class="muted small wk-hero-sub">${esc(x.exercise.name)}</div>` : ""}
-    </div>`;
+// «Подход 2 из 4», or «Подход 5» past the target or without one.
+const setOf = (x, k) => (x.target_sets && k <= x.target_sets ? `Подход <b>${k}</b> из ${x.target_sets}` : `Подход <b>${k}</b>`);
+
+// The target as big numbers: [[value, unit], …], joined by «×».
+function goalParts(x) {
+  const m = x.exercise.measure, reps = repsRange(x);
+  if (m === "weight_reps") return [x.target_weight_kg != null && [dec(x.target_weight_kg), "кг"], reps != null && [String(reps), "повторов"]].filter(Boolean);
+  if (m === "reps") return reps != null ? [[String(reps), "повторов"]] : [];
+  if (m === "time") return x.target_seconds != null ? [[clock(x.target_seconds * 1000), "время"]] : [];
+  return [x.target_distance_km != null && [dec(x.target_distance_km), "км"], x.target_seconds != null && [r0(x.target_seconds / 60), "мин"]].filter(Boolean);
+}
+function goalHtml(x) {
+  const parts = goalParts(x);
+  if (!parts.length) return "";
+  const long = parts.map((p) => p[0]).join("").length > 5;
+  return `<div class="wkf-goal">${parts.map(([v, u]) => `<div><span class="wkf-num ${long ? "long" : ""}">${esc(v)}</span><span class="wkf-unit">${u}</span></div>`)
+    .join('<span class="wkf-x">×</span>')}</div>`;
+}
+
+// The sets as tiles: the done ones open the editor, the ones left are numbers.
+function setTilesHtml(x, nowCap) {
+  const m = x.exercise.measure, n = x.sets.length;
+  const todo = !x.skipped && x.target_sets > n ? x.target_sets - n : 0;
+  const tiles = x.sets.map((st, i) => {
+    const t = setText(m, st);
+    return `<button class="wkf-set ${st.queued ? "queued" : ""}" data-act="wk-set" data-key="${esc(st.client_key)}" aria-label="Подход ${i + 1}: ${esc(t)}">
+      <small>${st.queued ? "ждёт сети" : i + 1}</small><b class="${t.length > 5 ? "long" : ""}">${esc(t)}</b></button>`;
+  });
+  for (let i = 0; i < todo; i++) {
+    tiles.push(i === 0 && nowCap ? `<div class="wkf-set now"><small>${nowCap}</small><b>${n + 1}</b></div>` : `<div class="wkf-set todo"><b>${n + i + 1}</b></div>`);
   }
-  if (!wkUi.restUntil) return "";
-  const over = wkUi.restUntil <= Date.now();
-  return `<div class="card wk-hero wk-rest ${over ? "over" : ""}" id="wk-rest">
-    <div class="wk-dial">${ringSvg("", `data-rest-ring style="stroke-dashoffset:${(HERO_C * (1 - restFrac())).toFixed(1)}"`)}
-      <div class="wk-dial-in"><span class="wk-dial-cap" data-rest-cap>${over ? "Пора начинать" : "Отдых"}</span><b class="wk-dial-time" data-rest></b></div></div>
-    <div class="wk-rest-btns"><button data-act="wk-rest-minus">−${REST_STEP} сек</button><button data-act="wk-rest-plus">+${REST_STEP} сек</button>
-      <button data-act="wk-rest-skip">Пропустить</button></div>
-  </div>`;
+  return tiles.length ? `<div class="wkf-sets">${tiles.join("")}</div>` : "";
+}
+
+const ringSvg = (attrs = "") => `<svg class="wk-ring" viewBox="0 0 180 180" aria-hidden="true">
+  <circle class="track" cx="90" cy="90" r="${HERO_R}"/>
+  <circle class="val" cx="90" cy="90" r="${HERO_R}" stroke-dasharray="${HERO_C.toFixed(1)}" transform="rotate(-90 90 90)" ${attrs}/></svg>`;
+
+// What the screen shows for the exercise on it, in order: the set going on, its entry, the rest, the end, the target.
+function wkMode(x) {
+  if (!x) return "empty";
+  if (x.skipped) return "skipped";
+  if (wkUi.setStart && wkUi.setWe === x.id) return "run";
+  if (wkUi.entry?.we === x.id) return "entry";
+  if (wkUi.restUntil) return "rest";
+  if (wkAllDone()) return "done";
+  return "ready";
+}
+
+function wkCardHtml(x, mode) {
+  if (mode === "empty") {
+    return `<div class="wkf-card"><div class="wkf-big-ico quiet">${ICONS.dumbbell}</div><div class="wkf-h">Пока без упражнений</div>
+      <p class="wkf-p">Добавь первое — и начинай подход.</p></div>`;
+  }
+  const n = x.sets.length;
+  if (mode === "skipped") {
+    return `<div class="wkf-card"><div class="wkf-big-ico quiet">${ICONS.close}</div><div class="wkf-h">Упражнение пропущено</div>
+      <p class="wkf-p">${esc([targetText(x), n ? `${n} ${setsWord(n)}` : "подходов нет"].filter(Boolean).join(" · "))}</p></div>`;
+  }
+  if (mode === "run") {
+    const aim = targetRowText(x);
+    return `<div class="wkf-card run"><div class="wkf-cap wkf-live">${setOf(x, n + 1)}</div>
+      <b class="wkf-clock" data-from="${wkUi.setStart}">${clock(Date.now() - wkUi.setStart)}</b>
+      ${aim ? `<div class="wkf-aim"><span>цель</span> ${esc(aim)}</div>` : ""}</div>`;
+  }
+  if (mode === "entry") {
+    const ent = wkUi.entry, took = ent.started && ent.finished ? ` · длился ${clock(ent.finished - ent.started)}` : "";
+    return `<div class="wkf-card entry"><div class="wkf-cap">${setOf(x, n + 1)}${took}</div>
+      <div class="wk-entry wkf-entry">${entryFields(x.exercise.measure, entryDefaults(x, ent))}</div></div>`;
+  }
+  if (mode === "rest") {
+    const over = wkUi.restUntil <= Date.now(), aim = targetRowText(x);
+    const next = x.exercise.measure === "distance" ? "" : `<div class="wkf-next"><span>Дальше:</span> <b>${setOf(x, n + 1).replace(/<\/?b>/g, "").toLowerCase()}</b>${aim ? ` · ${esc(aim)}` : ""}</div>`;
+    return `<div class="wkf-card wk-rest ${over ? "over" : ""}" id="wk-rest">
+      <div class="wk-dial">${ringSvg(`data-rest-ring style="stroke-dashoffset:${(HERO_C * (1 - restFrac())).toFixed(1)}"`)}
+        <div class="wk-dial-in"><span class="wk-dial-cap" data-rest-cap>${over ? "Пора начинать" : "Отдых"}</span><b class="wk-dial-time" data-rest></b></div></div>
+      <div class="wk-rest-btns"><button data-act="wk-rest-minus" aria-label="Отдых на ${REST_STEP} секунд меньше">−${REST_STEP}</button>
+        <button data-act="wk-rest-plus" aria-label="Отдых на ${REST_STEP} секунд больше">+${REST_STEP}</button><button data-act="wk-rest-skip">Пропустить</button></div>
+      ${next}</div>`;
+  }
+  if (mode === "done") {
+    const all = wk.exercises.flatMap((o) => o.sets.map((st) => ({ ...st, m: o.exercise.measure })));
+    const tonnage = all.reduce((a, st) => a + (st.m === "weight_reps" ? (st.weight_kg || 0) * (st.reps || 0) : 0), 0);
+    const ex = wk.exercises.filter((o) => o.sets.length).length;
+    const third = tonnage ? [fmtInt(tonnage), "кг тоннаж"] : [ex, plural(ex, "упражнение", "упражнения", "упражнений")];
+    return `<div class="wkf-card"><div class="wkf-big-ico">${ICONS.check}</div><div class="wkf-h">Всё выполнено</div>
+      <div class="wkf-tiles"><div><b>${sinceHtml(wk.started_at)}</b><span>время</span></div><div><b>${all.length}</b><span>${setsWord(all.length)}</span></div>
+        <div><b>${third[0]}</b><span>${third[1]}</span></div></div></div>`;
+  }
+  const prev = x.previous?.length ? x.previous.map((st) => setText(x.exercise.measure, st)).join(" · ") : "";
+  const goal = goalHtml(x);
+  return `<div class="wkf-card"><div class="wkf-cap">${setsDone(x) ? `Цель выполнена · подход <b>${n + 1}</b>` : setOf(x, n + 1)}</div>
+    ${goal || (prev ? "" : `<p class="wkf-p">${esc(x.exercise.muscle)}</p>`)}
+    ${x.progress ? `<span class="wkf-up">↑ +${dec(x.progress.step)} кг к прошлому разу</span>` : ""}
+    ${prev ? `<div class="wkf-prev"><span>В прошлый раз${x.previous_date ? ` · ${shortDate(x.previous_date)}` : ""}</span><b>${esc(prev)}</b></div>` : ""}
+    ${x.note ? `<div class="wkf-note">${esc(x.note)}</div>` : ""}</div>`;
+}
+
+// The one thing to do now, under the thumb; the second one quieter above it.
+function wkBarHtml(x, mode) {
+  const go = (act, text) => `<button class="wkf-go" data-act="${act}">${text}</button>`;
+  const second = (act, text, ico = "") => `<button class="wkf-2nd" data-act="${act}">${ico}${text}</button>`;
+  let html;
+  if (mode === "empty") html = second("wk-coach", "Спросить коуча", ICONS.chat) + go("wk-add-ex", "Добавить упражнение");
+  else if (mode === "skipped") html = go("wk-unskip", "Вернуть упражнение");
+  else if (mode === "run") html = go("wk-end", "Закончил");
+  else if (mode === "entry") html = second("wk-entry-cancel", "Отмена") + go("wk-entry-save", "Записать");
+  else if (mode === "done") html = second("wk-start", "Ещё подход", ICONS.plus) + go("wk-finish", "Завершить тренировку");
+  else {
+    const m = x.exercise.measure, n = x.sets.length;
+    const start = m === "distance" ? "Начать" : n ? `Начать подход ${n + 1}` : "Начать подход";
+    html = (mode === "rest" ? "" : second("wk-manual", m === "distance" ? "Записать вручную" : "Записать без секундомера", ICONS.pencil)) + go("wk-start", start);
+  }
+  return `<div class="wkf-bar">${html}</div>`;
+}
+
+// One segment per exercise in the header: filled — done, outlined with a share — the one on screen, dashed — skipped.
+function wkSegsHtml(active) {
+  return `<span class="wkf-segs">${wk.exercises.map((x) => {
+    if (x.skipped) return '<i class="skip"></i>';
+    if (setsDone(x)) return '<i class="done"></i>';
+    const share = x.target_sets ? Math.min(100, Math.round((x.sets.length / x.target_sets) * 100)) : x.sets.length ? 100 : 0;
+    return `<i class="${x === active ? "cur" : ""}" style="--p:${share}%"></i>`;
+  }).join("")}</span>`;
 }
 
 function renderWorkout() {
   if (state.view !== "workout" || !wkLoad()) return;
-  const active = wkActive(), n = wk.exercises.reduce((a, x) => a + x.sets.length, 0);
-  // Where in the workout: «упражнение 2 из 6», once there is more than one.
-  const at = active && wk.exercises.length > 1 ? ` · упражнение ${wk.exercises.indexOf(active) + 1} из ${wk.exercises.length}` : "";
-  app.innerHTML = `
+  const x = wkActive(), mode = wkMode(x), list = wk.exercises, i = x ? list.indexOf(x) : -1;
+  const locked = mode === "run" || mode === "entry";
+  const done = wkUi.justDone != null && wkUi.justDone !== x?.id ? list.find((o) => o.id === wkUi.justDone) : null;
+  const nowCap = { run: "идёт", entry: "пишем", rest: "дальше", ready: "сейчас" }[mode] || "";
+  app.innerHTML = `<div class="wkf ${x?.skipped ? "skipped" : ""} is-${mode}" ${x ? `data-wkx="${x.id}"` : ""}>
     <div id="net-slot">${netBannerHtml()}</div>
-    <header class="top">
-      <button class="icon back" data-act="wk-back" aria-label="Назад">${ICONS.left}</button>
-      <div class="grow"><h1>${esc(wk.kind)}</h1><div class="muted small">${sinceHtml(wk.started_at)}${at || ` · ${n} ${setsWord(n)}`}</div></div>
-      <button class="wk-finish" data-act="wk-finish">Завершить</button>
-    </header>
-    ${workoutHero()}
-    ${wk.exercises.map((x) => exerciseCard(x, x === active)).join("")
-      || `<div class="empty"><div class="empty-ico">${ICONS.dumbbell}</div><b>Пока без упражнений</b><p>Добавь первое — и начинай подход.</p></div>`}
-    <button class="block with-ico wk-add-ex" data-act="wk-add-ex">${ICONS.plus}Добавить упражнение</button>
-    <button class="block with-ico wk-ask" data-act="wk-coach">${ICONS.chat}Спросить коуча по тренировке</button>
-    ${active ? '<div class="wk-bar-space"></div>' : ""}
-    ${workoutBar(active)}`;
+    <div class="wkf-top">
+      <button class="wkf-ib wkf-down" data-act="wk-back" aria-label="Свернуть тренировку">${ICONS.left}</button>
+      <button class="wkf-ov" data-act="wk-overview" aria-label="Обзор тренировки">
+        <span class="wkf-ov-row"><b>${esc(wk.kind)}</b><span class="wkf-ov-time">${sinceHtml(wk.started_at)}</span></span>${list.length ? wkSegsHtml(x) : ""}</button>
+      <button class="wkf-ib" data-act="wk-more" aria-label="Ещё: техника, отдых, коуч" ${x ? "" : "hidden"}>${ICONS.more}</button>
+    </div>
+    ${x ? `<div class="wkf-title">
+      <button class="wkf-ib" data-act="wk-prev" aria-label="Предыдущее упражнение" ${i > 0 && !locked ? "" : "disabled"}>${ICONS.left}</button>
+      <div><div class="wkf-at">Упражнение ${i + 1} из ${list.length}</div><h2 class="wkf-name">${esc(x.exercise.name)}</h2></div>
+      <button class="wkf-ib" data-act="wk-next" aria-label="Следующее упражнение" ${i < list.length - 1 && !locked ? "" : "disabled"}>${ICONS.right}</button>
+    </div>` : ""}
+    <div class="wkf-main">
+      ${done ? `<div class="wkf-done">${ICONS.check}<span>${esc(done.exercise.name)} — ${done.sets.length} из ${done.target_sets || done.sets.length}</span></div>` : ""}
+      ${wkCardHtml(x, mode)}
+      ${x && mode !== "skipped" ? setTilesHtml(x, nowCap) : ""}
+    </div>
+    ${wkBarHtml(x, mode)}
+  </div>`;
   wkTyping();
   tickClocks();
 }
 
-// Scroll so that el sits between the sticky block on top and the bar at the bottom.
-function wkReveal(el) {
-  if (!el) return;
-  const top = Math.max(0, $("#wk-hero, #wk-rest")?.getBoundingClientRect().bottom ?? 0) + 8;
-  const bottom = ($(".wk-bar")?.getBoundingClientRect().top ?? innerHeight) - 8;
-  const r = el.getBoundingClientRect();
-  let dy = r.bottom > bottom ? r.bottom - bottom : 0;
-  if (r.top - dy < top) dy = r.top - top;
-  if (Math.abs(dy) > 1) window.scrollBy({ top: dy, behavior: "smooth" });
-}
-
-// While a number is typed the bar steps aside: the keyboard and a fixed bar would cover the fields.
-const wkTyping = () => document.documentElement.classList.toggle("wk-typing", !!document.activeElement?.closest?.(".wkx .wk-entry"));
+// While a number is typed the rest of the screen steps aside: the keyboard would cover the fields.
+const wkTyping = () => document.documentElement.classList.toggle("wk-typing", !!document.activeElement?.closest?.(".wkf .wk-entry"));
 app.addEventListener("focusin", wkTyping);
 app.addEventListener("focusout", () => setTimeout(wkTyping, 0));
 app.addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && e.target.matches(".wkx .wk-entry input")) { e.preventDefault(); e.target.blur(); }
+  if (e.key === "Enter" && e.target.matches(".wkf .wk-entry input")) { e.preventDefault(); e.target.blur(); }
 });
+
+// The whole workout in a sheet: where it stands, a tap goes to an exercise.
+function openWorkoutOverview() {
+  const active = wkActive(), list = wk.exercises.filter((x) => !x.skipped);
+  const done = list.reduce((a, x) => a + x.sets.length, 0);
+  const total = list.reduce((a, x) => a + Math.max(x.target_sets || 0, x.sets.length), 0);
+  const row = (x, i) => {
+    const n = x.sets.length, met = !x.skipped && setsDone(x);
+    const meta = x.skipped ? "пропущено" : n ? x.sets.map((st) => setText(x.exercise.measure, st)).join(" · ") : targetText(x) || x.exercise.muscle;
+    const cnt = x.skipped ? "" : x.target_sets ? `<span class="ov-cnt">${n}/${x.target_sets}</span>` : n ? `<span class="ov-cnt">${n}</span>` : "";
+    return `<button class="ov-row ${x === active ? "on" : ""} ${met ? "done" : ""} ${x.skipped ? "skipped" : ""}" data-act="wk-pick" data-wkx="${x.id}">
+      <span class="ov-n">${met ? ICONS.check : i + 1}</span><span class="ov-t"><span class="ov-name">${esc(x.exercise.name)}</span><span class="ov-meta">${esc(meta)}</span></span>${cnt}</button>`;
+  };
+  openSheet(`
+    <div class="sh-head"><h2>${esc(wk.kind)}</h2><button class="wkf-ib" data-close aria-label="Закрыть">${ICONS.close}</button></div>
+    <div class="sh-stat"><span>${sinceHtml(wk.started_at)}</span><span><b>${done}</b>${total ? ` из ${total}` : ""} ${setsWord(total || done)}</span></div>
+    <div class="sh-bar"><i style="width:${total ? Math.min(100, Math.round((done / total) * 100)) : 0}%"></i></div>
+    ${wk.exercises.map(row).join("")}
+    <button class="sh-btn" data-act="wk-add-ex">${ICONS.plus}Добавить упражнение</button>
+    <button class="sh-btn" data-act="wk-coach">${ICONS.chat}Спросить коуча по тренировке</button>
+    <button class="sh-btn strong" data-act="wk-finish">Завершить тренировку</button>`);
+}
 
 // A set on the screen at once, to the server when it can (the queue keeps the order).
 function wkPutSet(st) {
@@ -3760,17 +3827,16 @@ function saveEntry(x) {
   wkPutSet({ client_key: newKey(), workout_exercise_id: x.id, set_no: Math.max(0, ...x.sets.map((st) => st.set_no)) + 1, ...vals,
     started_at: isoOf(ent.started), finished_at: isoOf(ent.finished) });
   wkUi.entry = null;
-  if (x.exercise.measure !== "distance" && x.rest_s > 0) {
+  wkUi.justDone = null;
+  if (x.exercise.measure !== "distance" && x.rest_s > 0 && !wkAllDone()) { // the last set: «Всё выполнено», no rest
     Object.assign(wkUi, { restUntil: Date.now() + x.rest_s * 1000, restTotal: x.rest_s * 1000, restBeeped: false });
   }
-  let moved = false;
   if (x.target_sets && x.sets.length >= x.target_sets) {
     const next = wk.exercises.find((o) => o !== x && !o.skipped && o.sets.length < (o.target_sets || 1));
-    if (next) { wkUi.active = next.id; moved = true; }
+    if (next) { wkUi.active = next.id; wkUi.justDone = x.id; } // the next screen says this one is done
   }
   wkSave();
-  renderWorkout(); // the rest block sticks to the top wherever the list is scrolled
-  wkReveal($(moved ? `.wkx[data-wkx="${wkUi.active}"]` : ".wkx.on .wk-rows"));
+  renderWorkout();
 }
 
 // Changes to the exercise list go to the server first: they need the network.
@@ -3790,12 +3856,31 @@ app.addEventListener("click", (e) => {
   if (act === "wk-open") return openWorkoutScreen();
   const log = e.target.closest("[data-workout-open]");
   if (log && !e.target.closest("[data-workout-del]")) return openWorkoutLog(Number(log.dataset.workoutOpen));
+  wkAct(e, act);
+});
+// The overview and «Ещё» sheets carry the same wk-* actions as the screen.
+sheetBody.addEventListener("click", (e) => {
+  const act = e.target.closest("[data-act]")?.dataset.act;
+  if (act?.startsWith("wk-")) wkAct(e, act);
+});
+
+// Another exercise on the screen: not while a set goes on or waits to be written.
+function wkGoTo(x) {
+  const busy = wkBusyWe();
+  if (busy != null && busy !== x.id) return toast("Сначала закончи подход");
+  Object.assign(wkUi, { active: x.id, justDone: null });
+  wkSave();
+  if (!sheet.hidden) closeSheet();
+  renderWorkout();
+}
+
+function wkAct(e, act) {
   if (state.view !== "workout" || !act?.startsWith("wk-") || !wk) return;
   wakeAudio();
   const card = e.target.closest("[data-wkx]");
   const x = card && wk.exercises.find((o) => o.id === Number(card.dataset.wkx));
-  const busy = wkBusyWe();
   if (act === "wk-back") return wkExit();
+  if (act === "wk-overview") return openWorkoutOverview();
   if (act === "wk-finish") return openWorkoutFinish();
   if (act === "wk-coach") return openCoachWith("", false);
   if (act === "wk-ask") {
@@ -3812,19 +3897,17 @@ app.addEventListener("click", (e) => {
     wkSave();
     return tickClocks();
   }
-  if (act === "wk-rest-skip") { wkUi.restUntil = null; wkUi.restTotal = null; wkSave(); renderWorkout(); return wkReveal($(".wkx.on")); }
+  if (act === "wk-rest-skip") { Object.assign(wkUi, { restUntil: null, restTotal: null, justDone: null }); wkSave(); return renderWorkout(); }
   if (!x) return;
-  if (act === "wk-menu") return openExerciseMenu(x);
-  if (act === "wk-pick") {
-    if (busy != null && busy !== x.id) return toast("Сначала закончи подход");
-    wkUi.active = x.id;
-    wkSave();
-    renderWorkout();
-    return wkReveal($(`.wkx[data-wkx="${x.id}"]`));
+  if (act === "wk-more") return openExerciseMenu(x);
+  if (act === "wk-pick") return wkGoTo(x);
+  if (act === "wk-prev" || act === "wk-next") {
+    const to = wk.exercises[wk.exercises.indexOf(x) + (act === "wk-next" ? 1 : -1)];
+    return to && wkGoTo(to);
   }
   if (act === "wk-unskip") return wkChange(`/api/workouts/${wk.id}/exercises/${x.id}`, "PUT", { skipped: false }).then(renderWorkout);
   if (act === "wk-start") {
-    Object.assign(wkUi, { setStart: Date.now(), setWe: x.id, entry: null, restUntil: null, restTotal: null }); // a new set ends the rest
+    Object.assign(wkUi, { setStart: Date.now(), setWe: x.id, entry: null, restUntil: null, restTotal: null, justDone: null }); // a new set ends the rest
   } else if (act === "wk-end") {
     wkUi.entry = { we: x.id, started: wkUi.setStart, finished: Date.now() };
     wkUi.setStart = null;
@@ -3840,11 +3923,7 @@ app.addEventListener("click", (e) => {
   } else return;
   wkSave();
   renderWorkout();
-  if (act === "wk-end" || act === "wk-manual") wkReveal($(".wkx.on .wk-entry"));
-});
-app.addEventListener("keydown", (e) => {
-  if ((e.key === "Enter" || e.key === " ") && e.target.matches(".wkx-head")) { e.preventDefault(); e.target.click(); }
-});
+}
 
 // ---- sheets: add an exercise, exercise menu, a set, finish, the log ----
 
@@ -3938,20 +4017,25 @@ async function addExerciseToWorkout(id, btn) {
   wkSave();
   closeSheet();
   renderWorkout();
-  wkReveal($(`.wkx[data-wkx="${wkUi.active}"]`));
 }
 
 let menuWe = null;
 function openExerciseMenu(x) {
   menuWe = x;
+  const m = x.exercise.measure;
   openSheet(`
-    <div class="row between"><h2>${esc(x.exercise.name)}</h2><button class="ghost" data-close aria-label="Закрыть">${ICONS.close}</button></div>
-    <button class="block with-ico wk-sheet-btn" data-ex-card="${x.exercise.id}" data-ex-name="${esc(x.exercise.name)}" data-ex-measure="${x.exercise.measure}">${ICONS.bulb}Техника и рекорды</button>
-    <label>Отдых: ${restLabel(x.rest_s)}</label>
-    <div class="seg seg4">${REST_CHOICES.map((sec) => `<button data-rest-set="${sec}" class="${x.rest_s === sec ? "on" : ""}">${restLabel(sec)}</button>`).join("")}</div>
-    <button class="block with-ico wk-sheet-btn" data-we-history>${ICONS.chart}История</button>
-    <button class="block" data-we-skip>${x.skipped ? "Вернуть упражнение" : "Пропустить"}</button>
-    <button class="block danger with-ico wk-sheet-btn" data-we-del>${ICONS.trash}Убрать из тренировки</button>`);
+    <div class="sh-head"><h2>${esc(x.exercise.name)}</h2><button class="wkf-ib" data-close aria-label="Закрыть">${ICONS.close}</button></div>
+    <div class="sh-grid c2"><button data-ex-card="${x.exercise.id}" data-ex-name="${esc(x.exercise.name)}" data-ex-measure="${m}">${ICONS.bulb}Техника и рекорды</button>
+      <button data-we-history>${ICONS.chart}История</button></div>
+    <div class="sh-label"><span>Отдых</span><b>${restLabel(x.rest_s)}</b></div>
+    <div class="sh-grid c4">${REST_CHOICES.map((sec) => `<button data-rest-set="${sec}" class="${x.rest_s === sec ? "on" : ""}">${restLabel(sec)}</button>`).join("")}</div>
+    ${x.skipped ? "" : `<div class="sh-label"><span>Спросить коуча</span></div>
+    <div class="sh-grid c2 tall">${WK_ASKS.filter((q) => !q[2] || q[2] === m).map((q) =>
+      `<button data-act="wk-ask" data-q="${WK_ASKS.indexOf(q)}" data-name="${esc(x.exercise.name)}">${q[0]}</button>`).join("")}
+      <button data-act="wk-coach">${ICONS.chat}Свой вопрос</button></div>`}
+    <div class="sh-gap"></div>
+    <button class="sh-btn" data-we-skip>${x.skipped ? "Вернуть упражнение" : "Пропустить упражнение"}</button>
+    <button class="sh-btn danger" data-we-del>${ICONS.trash}Убрать из тренировки</button>`);
 }
 
 // One set, from the workout screen or from a finished workout's log.
@@ -3961,7 +4045,7 @@ function openSetEditor(w, x, st) {
   openSheet(`
     <div class="row between"><h2>${esc(x.exercise.name)}</h2><button class="ghost" data-close aria-label="Закрыть">${ICONS.close}</button></div>
     <p class="muted small">Подход ${x.sets.indexOf(st) + 1}</p>
-    <div class="wk-entry">${entryFields(x.exercise.measure, st)}</div>
+    <div class="wk-entry wkf-entry">${entryFields(x.exercise.measure, st)}</div>
     <button class="primary block" data-set-save>Сохранить</button>
     <button class="block danger with-ico wk-sheet-btn" data-set-del>${ICONS.trash}Удалить подход</button>`);
 }

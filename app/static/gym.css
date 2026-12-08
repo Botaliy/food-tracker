@@ -49,8 +49,6 @@ html.gym .tabbar button { font-size: 11px; min-height: 52px; }
 html.gym .tabbar button.on { color: var(--accent); }
 html.gym .tabbar button.on .ic { stroke-width: 2.2; }
 
-/* the workout screen: the rest ring in the mode's colour */
-html.gym .wk-ring .val { stroke: var(--accent); }
 
 /* «Сегодня»: this week, Monday to Sunday */
 .gym-week { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; padding: 12px 8px; }
@@ -225,7 +223,203 @@ button.gym-exlink {
 .wk-prog-list li:has(.gym-exlink) { align-items: center; padding: 0; }
 
 /* the workout screen: how to do the exercise going on, one tap away */
-button.wkx-how { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; margin: 2px 0 -4px; padding: 0; font-size: 14px; }
-.wkx-how .ic { width: 16px; height: 16px; }
-.wkx-asks { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 6px; }
-.wkx-asks .chip { min-height: 36px; padding: 5px 9px; background: none; border: 1px solid var(--line); color: var(--muted); font-size: 13px; white-space: nowrap; }
+
+/* ---- the workout screen: one exercise on the whole screen, big numbers and big buttons ----
+   Four rows that never scroll: the header (overview), the exercise with ‹ ›, the card of the moment, the action under the thumb. */
+.wkf {
+  position: fixed; inset: 0; z-index: 3; max-width: 560px; margin: 0 auto;
+  display: flex; flex-direction: column;
+  padding: calc(env(safe-area-inset-top) + 8px) 16px 0;
+  background: var(--bg);
+}
+.wkf button { font: inherit; color: inherit; margin: 0; }
+.wkf .net-banner { margin: 0 0 8px; }
+.wkf-ib, .sh-head .wkf-ib { width: 56px; height: 56px; padding: 0; border-radius: 18px; display: grid; place-items: center; background: var(--card); border: 1px solid var(--line); color: var(--text); }
+.wkf-ib .ic { width: 24px; height: 24px; stroke-width: 2; }
+.wkf-ib:disabled { opacity: .3; }
+.wkf-ib[hidden] { display: grid; visibility: hidden; }
+.wkf-down .ic { transform: rotate(-90deg); }
+
+.wkf-top { flex: none; display: grid; grid-template-columns: 56px minmax(0, 1fr) 56px; gap: 8px; }
+.wkf-ov { height: 56px; padding: 0 14px; border-radius: 18px; background: var(--card); border: 1px solid var(--line); text-align: left;
+  display: flex; flex-direction: column; justify-content: center; gap: 7px; min-width: 0; }
+.wkf-ov-row { display: flex; align-items: baseline; gap: 8px; }
+.wkf-ov-row b { flex: 1; min-width: 0; font-size: 15px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wkf-ov-time { font-size: 15px; font-weight: 700; color: var(--muted); }
+.wkf-segs { display: flex; gap: 4px; }
+.wkf-segs i { flex: 1; height: 6px; border-radius: 99px; background: var(--track); position: relative; overflow: hidden; }
+.wkf-segs i::after { content: ""; position: absolute; inset: 0 auto 0 0; width: var(--p, 0%); background: var(--accent); opacity: .55; }
+.wkf-segs i.done { background: var(--accent); }
+.wkf-segs i.cur { box-shadow: 0 0 0 1.5px var(--accent); }
+.wkf-segs i.cur::after { opacity: 1; }
+.wkf-segs i.skip { background: repeating-linear-gradient(90deg, var(--line) 0 4px, transparent 4px 8px); }
+
+.wkf-title { flex: none; display: grid; grid-template-columns: 56px minmax(0, 1fr) 56px; gap: 8px; align-items: center; margin-top: 12px; text-align: center; }
+.wkf-title .wkf-ib { background: none; }
+.wkf-at { font-size: 12px; font-weight: 700; letter-spacing: .7px; text-transform: uppercase; color: var(--muted); }
+.wkf .wkf-name { margin: 2px 0 0; font-size: 24px; font-weight: 800; line-height: 1.15; letter-spacing: -.4px; text-wrap: balance;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.wkf.skipped .wkf-name { color: var(--muted); text-decoration: line-through; }
+
+.wkf-main { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding: 12px 0 4px; scrollbar-width: none; }
+.wkf-card { flex: 1 0 auto; background: var(--card); border-radius: 24px; padding: 16px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; text-align: center; }
+.wkf-cap { font-size: 14px; font-weight: 700; letter-spacing: .7px; text-transform: uppercase; color: var(--muted); }
+.wkf-cap b { color: var(--text); }
+.wkf-goal { display: flex; align-items: flex-end; justify-content: center; gap: 12px; }
+.wkf-goal > div { display: flex; flex-direction: column; align-items: center; }
+.wkf-num { font-size: 64px; font-weight: 800; line-height: 1; letter-spacing: -2.5px; white-space: nowrap; }
+.wkf-num.long { font-size: 52px; letter-spacing: -2px; }
+.wkf-unit { margin-top: 4px; font-size: 14px; font-weight: 650; color: var(--muted); }
+.wkf-x { font-size: 28px; font-weight: 600; color: var(--muted); padding-bottom: 32px; }
+.wkf-up { display: inline-flex; align-items: center; min-height: 32px; padding: 0 12px; border-radius: 99px; background: var(--accent-soft); color: var(--accent-ink); font-size: 14px; font-weight: 700; }
+.wkf-prev span { display: block; font-size: 14px; color: var(--muted); }
+.wkf-prev b { display: block; font-size: 19px; font-weight: 700; }
+.wkf-note { font-size: 15px; font-style: italic; color: var(--muted); }
+
+.wkf-sets { flex: none; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.wkf-set { height: 64px; padding: 0 4px; border-radius: 16px; background: var(--track); border: 1.5px solid transparent;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; min-width: 0; }
+.wkf-set small { font-size: 11px; font-weight: 700; color: var(--muted); line-height: 1.1; }
+.wkf-set b { font-size: 18px; font-weight: 750; line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.wkf-set b.long { font-size: 15px; }
+.wkf-set.todo { background: none; border: 1.5px dashed var(--line); color: var(--muted); }
+.wkf-set.todo b { font-weight: 650; }
+.wkf-set.now { background: none; border: 2px solid var(--accent); color: var(--accent-ink); }
+.wkf-set.now small { color: var(--accent-ink); }
+.wkf-set.queued { background: none; border: 1.5px dashed var(--over); }
+.wkf-set.queued small { color: var(--over); }
+
+/* a set going on: the stopwatch is the screen */
+.wkf-card.run { background: var(--accent-soft); }
+.wkf-live { display: inline-flex; align-items: center; gap: 8px; }
+.wkf-live::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); animation: wkf-pulse 1.6s ease-in-out infinite; }
+@keyframes wkf-pulse { 50% { opacity: .25; transform: scale(.7); } }
+.wkf-clock { font-size: 128px; font-weight: 800; line-height: .95; letter-spacing: -6px; color: var(--accent-ink); }
+.wkf-clock.long { font-size: 96px; letter-spacing: -4px; }
+.wkf-clock.xlong { font-size: 72px; letter-spacing: -3px; }
+.wkf-aim { font-size: 22px; font-weight: 700; }
+.wkf-aim span { color: var(--muted); font-weight: 600; }
+
+/* the entry: steppers, no keyboard needed; a tap on the number still opens it (also in the set editor sheet) */
+.wkf-card.entry { gap: 14px; padding: 16px 14px; }
+.wkf-entry { width: 100%; display: grid; gap: 14px; margin: 0; }
+.wkf-entry .st-field { display: block; }
+.wkf-entry .st-field > span { display: block; margin-bottom: 6px; font-size: 13px; font-weight: 700; letter-spacing: .6px; text-transform: uppercase; color: var(--muted); text-align: center; }
+.wkf-entry .stepper { display: grid; grid-template-columns: 72px minmax(0, 1fr) 72px; gap: 10px; align-items: center; }
+.wkf-entry .stepper button { width: 72px; height: 72px; padding: 0; border-radius: 22px; display: grid; place-items: center; background: var(--track); border: 1px solid var(--line); }
+.wkf-entry .stepper button .ic { width: 30px; height: 30px; stroke-width: 2.6; }
+.wkf-entry .stepper input { width: 100%; height: 72px; padding: 0; border-radius: 22px; border: 1px solid var(--line); background: var(--bg); color: var(--text);
+  font-size: 56px; font-weight: 800; letter-spacing: -2px; text-align: center; font-variant-numeric: tabular-nums; }
+
+/* the rest: the ring with the time left, big −30 / +30 / skip */
+.wkf-done { flex: none; display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 14px; border-radius: 14px; background: var(--accent-soft); color: var(--accent-ink); font-size: 15px; font-weight: 700; }
+.wkf-done span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wk-dial { position: relative; width: 200px; height: 200px; flex: none; }
+.wk-ring { width: 100%; height: 100%; display: block; }
+.wk-ring circle { fill: none; stroke-width: 10; }
+.wk-ring .track { stroke: var(--track); }
+.wk-ring .val { stroke: var(--accent); stroke-linecap: round; transition: stroke-dashoffset 1s linear, stroke .3s; }
+.wk-dial-in { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.wk-dial-cap { font-size: 14px; font-weight: 700; letter-spacing: .7px; text-transform: uppercase; color: var(--muted); }
+.wk-dial-time { font-size: 72px; font-weight: 800; line-height: 1; letter-spacing: -3px; margin-top: 2px; }
+.wk-dial-time.long { font-size: 56px; letter-spacing: -2px; }
+.wk-dial-time.xlong { font-size: 44px; letter-spacing: -1.5px; }
+.wk-rest.over { background: var(--accent-soft); }
+.wk-rest.over .wk-dial-time, .wk-rest.over .wk-dial-cap { color: var(--accent-ink); }
+.wk-rest-btns { width: 100%; display: grid; grid-template-columns: 1fr 1fr 1.25fr; gap: 8px; }
+.wk-rest-btns button { height: 64px; padding: 0 4px; border-radius: 18px; background: var(--track); border: 1px solid var(--line); font-size: 20px; font-weight: 750; white-space: nowrap; }
+.wk-rest-btns button:last-child { font-size: 15px; font-weight: 650; }
+.wkf-next { font-size: 16px; }
+.wkf-next span { color: var(--muted); }
+@media (prefers-reduced-motion: reduce) { .wkf-live::before { animation: none; } .wk-ring .val { transition: none; } }
+
+/* all done / empty / skipped */
+.wkf-big-ico { width: 88px; height: 88px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: var(--on-accent); }
+.wkf-big-ico .ic { width: 48px; height: 48px; stroke-width: 2.6; }
+.wkf-big-ico.quiet { background: var(--track); color: var(--muted); }
+.wkf-h { font-size: 26px; font-weight: 800; letter-spacing: -.5px; line-height: 1.15; }
+.wkf-p { margin: 0; color: var(--muted); font-size: 16px; max-width: 260px; }
+.wkf-tiles { width: 100%; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.wkf-tiles div { padding: 12px 4px; border-radius: 16px; background: var(--track); }
+.wkf-tiles b { display: block; font-size: 26px; font-weight: 800; letter-spacing: -.8px; line-height: 1.1; }
+.wkf-tiles div > span { font-size: 12px; font-weight: 600; color: var(--muted); }
+
+/* the action of the moment under the thumb */
+.wkf-bar { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 8px 0 calc(env(safe-area-inset-bottom) + 12px); }
+.wkf .wkf-go { height: 72px; border-radius: 22px; border: 0; background: var(--accent); color: var(--on-accent); font-size: 22px; font-weight: 800; letter-spacing: -.2px; }
+.wkf .wkf-2nd { height: 56px; border-radius: 18px; background: none; border: 1px solid var(--line); font-size: 16px; font-weight: 650; display: flex; align-items: center; justify-content: center; gap: 8px; }
+.wkf-2nd .ic { width: 20px; height: 20px; color: var(--muted); }
+
+/* typing a number: only the card stays, the keyboard takes the rest */
+html.wk-typing .wkf-title, html.wk-typing .wkf-sets, html.wk-typing .wkf-bar { display: none; }
+
+/* the sheets of the screen: «Обзор» and «Ещё» */
+.sh-head { display: flex; align-items: center; gap: 8px; min-height: 56px; margin-bottom: 4px; }
+.sh-head h2 { flex: 1; min-width: 0; margin: 0; font-size: 22px; font-weight: 800; letter-spacing: -.4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sh-head .wkf-ib { border: 0; background: var(--track); }
+.sh-stat { display: flex; justify-content: space-between; font-size: 15px; font-weight: 650; color: var(--muted); }
+.sh-stat b { color: var(--text); }
+.sh-bar { height: 8px; border-radius: 99px; background: var(--track); overflow: hidden; margin: 8px 0 12px; }
+.sh-bar i { display: block; height: 100%; border-radius: 99px; background: var(--accent); }
+button.ov-row { width: 100%; min-height: 68px; margin-top: 8px; padding: 8px 14px 8px 10px; border-radius: 18px; background: var(--card); border: 1.5px solid transparent;
+  display: flex; align-items: center; gap: 12px; text-align: left; }
+button.ov-row.on { border-color: var(--accent); }
+.ov-n { width: 40px; height: 40px; border-radius: 50%; flex: none; display: grid; place-items: center; background: var(--track); font-size: 17px; font-weight: 800; }
+.ov-n .ic { width: 22px; height: 22px; stroke-width: 2.6; }
+.ov-row.done .ov-n { background: var(--accent); color: var(--on-accent); }
+.ov-row.on .ov-n { background: var(--accent-soft); color: var(--accent-ink); }
+.ov-row.skipped .ov-name { color: var(--muted); text-decoration: line-through; }
+.ov-t { flex: 1; min-width: 0; }
+.ov-name { display: block; font-size: 17px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ov-meta { display: block; font-size: 14px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ov-cnt { flex: none; font-size: 17px; font-weight: 800; }
+button.sh-btn { width: 100%; height: 60px; margin-top: 8px; border-radius: 18px; background: var(--card); border: 1px solid var(--line); font-size: 17px; font-weight: 700;
+  display: flex; align-items: center; justify-content: center; gap: 10px; }
+.sh-btn .ic { width: 22px; height: 22px; color: var(--muted); }
+button.sh-btn.strong { background: var(--text); color: var(--bg); border-color: var(--text); }
+button.sh-btn.danger { color: var(--danger); background: none; }
+.sh-btn.danger .ic { color: var(--danger); }
+.sh-label { display: flex; justify-content: space-between; margin: 16px 2px 8px; font-size: 13px; font-weight: 700; letter-spacing: .6px; text-transform: uppercase; color: var(--muted); }
+.sh-label b { color: var(--text); }
+.sh-grid { display: grid; gap: 8px; }
+.sh-grid.c2 { grid-template-columns: 1fr 1fr; }
+.sh-grid.c4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.sh-grid button { height: 56px; padding: 0 6px; border-radius: 16px; background: var(--card); border: 1px solid var(--line); font-size: 15px; font-weight: 650; white-space: nowrap;
+  display: flex; align-items: center; justify-content: center; gap: 8px; }
+.sh-grid button .ic { width: 20px; height: 20px; color: var(--accent-ink); }
+.sh-grid button.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 800; }
+.sh-grid.tall button { height: 64px; font-size: 16px; font-weight: 700; }
+.sh-gap { height: 8px; }
+
+/* a small phone, or a short one: the same rows, a little tighter */
+@media (max-width: 359px), (max-height: 700px) {
+  .wkf { padding-left: 12px; padding-right: 12px; }
+  .wkf-title { margin-top: 8px; }
+  .wkf .wkf-name { font-size: 20px; }
+  .wkf-main { gap: 8px; padding: 8px 0 2px; }
+  .wkf-card { border-radius: 20px; padding: 10px 12px; gap: 8px; }
+  .wkf-num { font-size: 50px; letter-spacing: -2px; }
+  .wkf-num.long { font-size: 42px; }
+  .wkf-unit { margin-top: 0; font-size: 13px; }
+  .wkf-x { font-size: 22px; padding-bottom: 24px; }
+  .wkf-cap { font-size: 12px; }
+  .wkf-prev b { font-size: 17px; }
+  .wkf-set { height: 56px; border-radius: 14px; }
+  .wkf-set b { font-size: 16px; }
+  .wkf-bar { gap: 6px; padding-top: 6px; }
+  .wkf .wkf-go { height: 64px; border-radius: 20px; font-size: 20px; }
+  .wkf-entry { gap: 8px; }
+  .wkf-entry .st-field > span { margin-bottom: 3px; font-size: 12px; }
+  .wkf-entry .stepper { grid-template-columns: 64px minmax(0, 1fr) 64px; gap: 8px; }
+  .wkf-entry .stepper button { width: 64px; height: 64px; border-radius: 20px; }
+  .wkf-entry .stepper input { height: 64px; font-size: 46px; border-radius: 20px; }
+  .wkf.is-entry .wkf-sets { display: none; }
+  .wkf-clock { font-size: 104px; }
+  .wkf-clock.long { font-size: 80px; }
+  .wk-dial { width: 148px; height: 148px; }
+  .wk-dial-time { font-size: 56px; }
+  .wk-dial-time.long { font-size: 44px; }
+  .wk-dial-time.xlong { font-size: 34px; }
+  .wkf .wk-rest-btns button { height: 56px; }
+}
