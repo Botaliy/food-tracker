@@ -14,7 +14,7 @@ import secrets
 import threading
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, timedelta
 from time import monotonic
 from typing import Annotated
 from zoneinfo import ZoneInfo
@@ -38,6 +38,7 @@ logger = logging.getLogger(__name__)
 
 KEY_PREFIX = "ftm_"
 MAX_RANGE_DAYS = 92
+MAX_MEAL_DAYS = 31
 MAX_WEIGHT_DAYS = 730
 MAX_WORKOUTS = 50
 PER_MINUTE = 60
@@ -52,6 +53,10 @@ def token_hash(token: str) -> str:
 
 # ---------- the server and its tools ----------
 
+# What the app never has, said to the model so it does not fill the gap with a guess.
+ABSENT = ("Данных о сне, пульсе вне тренировок (покой, вариабельность), давлении, проценте жира и составе тела "
+          "в приложении нет — не придумывай их. Из Apple Health приходят только шаги, активные калории "
+          "(за день целиком, тренировки в них уже входят) и тренировки с часов; пустое поле — данных не было.")
 server = MCPServer(
     name="food-tracker",
     title="КБЖУ — дневник питания и тренировок",
@@ -60,9 +65,12 @@ server = MCPServer(
         "Личные данные одного пользователя трекера калорий: дневник питания (КБЖУ), норма, вес, шаги, "
         "тренировки по подходам, программа, замеры. Только чтение. Даты — YYYY-MM-DD в часовом поясе "
         "пользователя; начни с get_profile, чтобы узнать «сегодня» и норму. Энергия в ккал, масса в граммах "
-        "и килограммах."
-    ),
+        "и килограммах. "
+    ) + ABSENT,
 )
+HEALTH_NOTE = "шаги и активные ккал за день — из Apple Health (или подтверждены в чате с коучем)"
+WORKOUT_SOURCES = {"watch": "с часов через Apple Health", "manual": "записана в приложении по подходам",
+                   "coach": "записана через чат с коучем"}
 READ = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False)
 
 
@@ -75,13 +83,14 @@ def _parse_day(value: str | None, user: User, name: str) -> date:
         raise ToolError(f"{name}: нужна дата в виде YYYY-MM-DD, а пришло {value!r}") from None
 
 
-def _range(user: User, date_from: str | None, date_to: str | None, default_days: int) -> tuple[date, date]:
+def _range(user: User, date_from: str | None, date_to: str | None, default_days: int,
+           max_days: int = MAX_RANGE_DAYS) -> tuple[date, date]:
     last = _parse_day(date_to, user, "date_to")
     first = _parse_day(date_from, user, "date_from") if date_from else last - timedelta(days=default_days - 1)
     if first > last:
         raise ToolError("date_from позже date_to")
-    if (last - first).days + 1 > MAX_RANGE_DAYS:
-        raise ToolError(f"Период не длиннее {MAX_RANGE_DAYS} дней; разбей запрос на части")
+    if (last - first).days + 1 > max_days:
+        raise ToolError(f"Период не длиннее {max_days} дней; разбей запрос на части")
     return first, last
 
 
@@ -109,8 +118,11 @@ def _meals(db: Session, user: User, first: date, last: date) -> list[Meal]:
                            .options(selectinload(Meal.items)).order_by(Meal.eaten_at)))
 
 
-def _local_time(dt: datetime, tz: str) -> str:
-    return dt.replace(tzinfo=UTC).astimezone(ZoneInfo(tz)).strftime("%H:%M")
+def _meal(m: Meal, tz: str, with_date: bool = False) -> dict:
+    eaten = m.eaten_at.replace(tzinfo=UTC).astimezone(ZoneInfo(tz))
+    return {**({"date": eaten.date().isoformat()} if with_date else {}), "time": eaten.strftime("%H:%M"),
+            "title": m.title, "items": [{"name": i.name, "grams": round(i.grams), **_totals([i])} for i in m.items],
+            "totals": _totals(m.items)}
 
 
 def _workouts(db: Session, user: User, first: date, last: date, limit: int) -> list[Workout]:
@@ -194,7 +206,8 @@ def get_profile() -> str:
 @server.tool(annotations=READ, structured_output=False)
 def get_day(date: Annotated[str | None, Field(description="YYYY-MM-DD; по умолчанию сегодня")] = None) -> str:
     """Один день дневника: приёмы пищи с продуктами и граммами, итог КБЖУ (плюс клетчатка, сахар, соль,
-    где известны), норма и остаток, вода, шаги и активные калории, тренировки этого дня."""
+    где известны), норма и остаток, вода, вес за день, данные Apple Health (шаги, активные ккал),
+    тренировки этого дня (с часов — с ккал, пульсом и дистанцией). Сна и пульса вне тренировок нет."""
     def run(db: Session, user: User) -> dict:
         d = _parse_day(date, user, "date")
         meals = _meals(db, user, d, d)
@@ -206,15 +219,15 @@ def get_day(date: Annotated[str | None, Field(description="YYYY-MM-DD; по ум
         water = db.scalar(select(Water).where(Water.user_id == user.id, Water.day == d))
         return {
             "date": d.isoformat(),
-            "meals": [{"time": _local_time(m.eaten_at, user.timezone), "title": m.title,
-                       "items": [{"name": i.name, "grams": round(i.grams), **_totals([i])} for i in m.items],
-                       "totals": _totals(m.items)} for m in meals],
+            "meals": [_meal(m, user.timezone) for m in meals],
             "totals": {**totals, **extra},
             "goals": goals,
             "left": {k: round(goals[k] - totals[k]) for k in goals},
             "water_ml": water.ml if water else 0,
-            "activity": {"steps": act.steps, "active_kcal": _r(act.active_kcal, 0)} if act else None,
+            "weight_kg": db.scalar(select(Weight.kg).where(Weight.user_id == user.id, Weight.day == d)),
+            "health": {"steps": act.steps, "active_kcal": _r(act.active_kcal, 0), "note": HEALTH_NOTE} if act else None,
             "workouts": [_workout(w) for w in _workouts(db, user, d, d, MAX_WORKOUTS)],
+            "workout_sources": WORKOUT_SOURCES,
         }
     return _run("get_day", {"date": date}, run)
 
@@ -223,7 +236,8 @@ def get_day(date: Annotated[str | None, Field(description="YYYY-MM-DD; по ум
 def get_diary(date_from: Annotated[str | None, Field(description="YYYY-MM-DD; по умолчанию 7 дней до date_to")] = None,
               date_to: Annotated[str | None, Field(description="YYYY-MM-DD; по умолчанию сегодня")] = None) -> str:
     """Итоги по дням за период (до 92 дней): ккал, белки, жиры, углеводы, число приёмов пищи, вода,
-    шаги, активные калории, вес в этот день. Пустой день (meals: 0) — не записан, а не голодовка."""
+    вес в этот день, из Apple Health — шаги и активные калории, а также минуты и ккал тренировок за день.
+    Пустой день (meals: 0) — не записан, а не голодовка. Сна и пульса вне тренировок нет."""
     def run(db: Session, user: User) -> dict:
         first, last = _range(user, date_from, date_to, 7)
         by_day: dict[date, list] = defaultdict(list)
@@ -236,6 +250,11 @@ def get_diary(date_from: Annotated[str | None, Field(description="YYYY-MM-DD; п
         acts = {a.day: a for a in db.scalars(select(Activity).where(Activity.user_id == user.id, *between(Activity.day)))}
         water = {w.day: w.ml for w in db.scalars(select(Water).where(Water.user_id == user.id, *between(Water.day)))}
         weights = {w.day: w.kg for w in db.scalars(select(Weight).where(Weight.user_id == user.id, *between(Weight.day)))}
+        trained: dict[date, list] = defaultdict(lambda: [0, 0.0])
+        for w in db.scalars(select(Workout).where(Workout.user_id == user.id, Workout.in_progress.is_(False),
+                                                  *between(Workout.day))):
+            trained[w.day][0] += w.minutes or 0
+            trained[w.day][1] += w.kcal or 0
         days = []
         for k in range((last - first).days + 1):
             d = first + timedelta(days=k)
@@ -244,18 +263,37 @@ def get_diary(date_from: Annotated[str | None, Field(description="YYYY-MM-DD; п
                 "date": d.isoformat(), "meals": counts.get(d, 0), **_totals(by_day.get(d, [])),
                 "water_ml": water.get(d), "steps": a.steps if a else None,
                 "active_kcal": _r(a.active_kcal, 0) if a else None, "weight_kg": weights.get(d),
+                "workout_minutes": trained[d][0] or None if d in trained else None,
+                "workout_kcal": round(trained[d][1]) or None if d in trained else None,
             }))
         logged = [x for x in days if x["meals"]]
         avg = {k: round(sum(x[k] for x in logged) / len(logged)) for k in ("kcal", "protein", "fat", "carbs")} if logged else None
         return {"from": first.isoformat(), "to": last.isoformat(), "goals_per_day": _goals(user),
-                "logged_days": len(logged), "average_of_logged_days": avg, "days": days}
+                "logged_days": len(logged), "average_of_logged_days": avg,
+                "legend": {"steps, active_kcal": HEALTH_NOTE,
+                           "workout_kcal": "уже входит в active_kcal, не складывай их",
+                           "weight_kg": "одно взвешивание в день, из приложения или из Apple Health"},
+                "days": days}
     return _run("get_diary", {"date_from": date_from, "date_to": date_to}, run)
 
 
 @server.tool(annotations=READ, structured_output=False)
+def get_meals(date_from: Annotated[str | None, Field(description="YYYY-MM-DD; по умолчанию 7 дней до date_to")] = None,
+              date_to: Annotated[str | None, Field(description="YYYY-MM-DD; по умолчанию сегодня")] = None) -> str:
+    """Все приёмы пищи за период (до 31 дня) по порядку: дата, время, название, продукты с граммами
+    и КБЖУ каждого, итог приёма. Для разбора, что и когда ел, — вместо get_day по одному дню."""
+    def run(db: Session, user: User) -> dict:
+        first, last = _range(user, date_from, date_to, 7, MAX_MEAL_DAYS)
+        return {"from": first.isoformat(), "to": last.isoformat(),
+                "meals": [_meal(m, user.timezone, with_date=True) for m in _meals(db, user, first, last)]}
+    return _run("get_meals", {"date_from": date_from, "date_to": date_to}, run)
+
+
+@server.tool(annotations=READ, structured_output=False)
 def get_weight(days: Annotated[int, Field(ge=1, le=MAX_WEIGHT_DAYS, description="За сколько последних дней")] = 90) -> str:
-    """Взвешивания за последние дни, сглаженный тренд по каждому, темп кг/нед за 4 недели и дата,
-    к которой при этом темпе будет достигнута цель (eta)."""
+    """Взвешивания за последние дни (одно в день, из приложения или из Apple Health — источник не хранится),
+    сглаженный тренд по каждому, темп кг/нед за 4 недели и дата, к которой при этом темпе будет
+    достигнута цель (eta). Процента жира и состава тела нет."""
     def run(db: Session, user: User) -> dict:
         today = diary.today(user)
         rows = db.scalars(select(Weight).where(Weight.user_id == user.id, Weight.day >= today - timedelta(days=days - 1),
@@ -273,12 +311,14 @@ def get_weight(days: Annotated[int, Field(ge=1, le=MAX_WEIGHT_DAYS, description=
 def get_workouts(date_from: Annotated[str | None, Field(description="YYYY-MM-DD; по умолчанию 28 дней до date_to")] = None,
                  date_to: Annotated[str | None, Field(description="YYYY-MM-DD; по умолчанию сегодня")] = None) -> str:
     """Завершённые тренировки за период (до 92 дней, не больше 50 последних), новые первыми: вид, минуты,
-    ккал, пульс, а для силовых — упражнения с подходами (вес, повторы, время, дистанция) и целью."""
+    ккал, средний пульс, дистанция, источник (source: watch — с часов через Apple Health, manual — в приложении,
+    coach — через чат), а для силовых — упражнения с подходами (вес, повторы, время, дистанция) и целью.
+    Тренировка с часов, совпавшая по времени с записанной в приложении, слита с ней в одну."""
     def run(db: Session, user: User) -> dict:
         first, last = _range(user, date_from, date_to, 28)
         rows = _workouts(db, user, first, last, MAX_WORKOUTS)
-        return {"from": first.isoformat(), "to": last.isoformat(), "workouts": [_workout(w) for w in rows],
-                "truncated": len(rows) == MAX_WORKOUTS}
+        return {"from": first.isoformat(), "to": last.isoformat(), "sources": WORKOUT_SOURCES,
+                "workouts": [_workout(w) for w in rows], "truncated": len(rows) == MAX_WORKOUTS}
     return _run("get_workouts", {"date_from": date_from, "date_to": date_to}, run)
 
 

@@ -51,7 +51,7 @@ def test_key_is_needed_and_replaced_and_revoked(client):
     tools = rpc(anon, "tools/list", url=f"/mcp/k/{key}").json()["result"]["tools"]
     names = {t["name"] for t in tools}
     assert {"get_profile", "get_day", "get_diary", "get_weight", "get_workouts", "get_program",
-            "get_training_stats", "get_exercise_history", "get_measurements"} <= names
+            "get_training_stats", "get_exercise_history", "get_measurements", "get_meals"} <= names
     assert all(t["annotations"]["readOnlyHint"] for t in tools)
     assert rpc(anon, "tools/list", url="/mcp/k/ftm_wrong").status_code == 401
 
@@ -149,3 +149,45 @@ def test_rate_limits(client, monkeypatch):
     assert not call(c, key, "get_profile")[1]
     err, is_error = call(c, key, "get_profile")
     assert is_error and "сутки" in err
+
+
+def test_meals_over_a_period(client):
+    today = _local_today()
+    for k in range(3):
+        _eat(client, f"{today - timedelta(days=k)}T12:00:00", 100, grams=200)
+    key = client.post("/api/profile/mcp-token").json()["token"]
+    c = TestClient(app)
+    got, _ = call(c, key, "get_meals", date_from=(today - timedelta(days=2)).isoformat())
+    assert [m["date"] for m in got["meals"]] == [(today - timedelta(days=k)).isoformat() for k in (2, 1, 0)]
+    assert got["meals"][0]["time"] == "12:00" and got["meals"][0]["totals"]["kcal"] == 200
+    assert got["meals"][0]["items"] == [{"name": "x", "grams": 200, "kcal": 200.0, "protein": 20.0, "fat": 0.0, "carbs": 0.0}]
+    err, is_error = call(c, key, "get_meals", date_from=(today - timedelta(days=40)).isoformat())
+    assert is_error and "31" in err
+
+
+def test_health_data_is_marked(client):
+    today = _local_today()
+    health = client.post("/api/profile/health-token").json()["token"]
+    c = TestClient(app)
+    r = c.post("/api/health", headers={"Authorization": f"Bearer {health}"}, json={
+        "active_kcal": 640, "steps": 9100, "weight_kg": 79.5,
+        "workouts": [{"type": "Бег", "start": f"{today}T07:00:00", "duration": 1800, "kcal": 320,
+                      "distance": 5.1, "avg_hr": 151}]})
+    assert r.status_code == 200, r.text
+    key = client.post("/api/profile/mcp-token").json()["token"]
+
+    day, _ = call(c, key, "get_day")
+    assert day["health"]["steps"] == 9100 and day["health"]["active_kcal"] == 640 and "Apple Health" in day["health"]["note"]
+    assert day["weight_kg"] == 79.5
+    run = day["workouts"][0]
+    assert run["source"] == "watch" and run["kcal"] == 320 and run["avg_hr"] == 151 and run["distance_km"] == 5.1
+
+    diary, _ = call(c, key, "get_diary")
+    assert diary["days"][-1]["steps"] == 9100 and diary["days"][-1]["workout_kcal"] == 320
+    assert "active_kcal" in diary["legend"]["workout_kcal"]
+    assert call(c, key, "get_workouts")[0]["sources"]["watch"].endswith("Apple Health")
+
+    init = rpc(c, "initialize", INIT, key=key).json()["result"]
+    assert "сне" in init["instructions"]
+    tools = {t["name"]: t for t in rpc(c, "tools/list", key=key).json()["result"]["tools"]}
+    assert "Сна" in tools["get_day"]["description"]
