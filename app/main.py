@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import mimetypes
+import re
 import threading
 from contextlib import asynccontextmanager
 
@@ -10,11 +11,24 @@ from starlette.middleware.sessions import SessionMiddleware
 from starlette.staticfiles import StaticFiles
 
 from app.config import BASE_DIR, get_settings
-from app import photos, push, reminders
+from app import mcp_server, photos, push, reminders
 from app.database import SessionLocal, init_db
 from app.routers import admin, api, training
 
 logging.basicConfig(level=logging.INFO)
+
+
+class _HideMcpKey(logging.Filter):
+    """The MCP key may be part of the address (/mcp/k/<key>): the access log keeps it out."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.args, tuple):
+            record.args = tuple(re.sub(r"/mcp/k/[^/?\s\"]+", "/mcp/k/***", a) if isinstance(a, str) else a
+                                for a in record.args)
+        return True
+
+
+logging.getLogger("uvicorn.access").addFilter(_HideMcpKey())
 settings = get_settings()
 STATIC_DIR = BASE_DIR / "app" / "static"
 
@@ -28,7 +42,8 @@ async def lifespan(_: FastAPI):
     # The Anthropic SDK is imported where it is used (4 s on the VPS): the server listens without it,
     # and it is warmed up here in the background, so the first photo after a deploy does not wait for it.
     threading.Thread(target=lambda: __import__("anthropic"), daemon=True).start()
-    yield
+    async with mcp_server.running():
+        yield
     if task:
         task.cancel()
 
@@ -44,6 +59,9 @@ app.add_middleware(
 app.include_router(api.router)
 app.include_router(training.router)
 app.include_router(admin.router)
+# The user's own assistant reads their data here (app.mcp_server): the key in a header, or in the address.
+app.add_route("/mcp", mcp_server.asgi, include_in_schema=False)
+app.add_route("/mcp/k/{token}", mcp_server.asgi, include_in_schema=False)
 
 
 # The server's Python does not know .webp: without this an exercise's photo goes out as

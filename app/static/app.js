@@ -2520,6 +2520,7 @@ const PROFILE_SECTIONS = {
   goals: { icon: "target", title: "Норма и цель" },
   water: { icon: "drop", title: "Вода" },
   health: { icon: "heart", title: "Apple Health" },
+  mcp: { icon: "sparkle", title: "Своя нейронка" },
   notify: { icon: "bell", title: "Уведомления" },
   data: { icon: "download", title: "Данные" },
   admin: { icon: "shield", title: "Админка", admin: true },
@@ -2585,6 +2586,7 @@ function profileValue(key, me, p) {
   if (key === "goals") return `${g.kcal} ккал · Б ${g.protein} · Ж ${g.fat} · У ${g.carbs}`;
   if (key === "water") return p.track_water ? `${kgFmt(p.water_goal_ml / 1000)} л в день` : "выключено";
   if (key === "health") return p.health.connected ? "подключено" : "не подключено";
+  if (key === "mcp") return p.mcp?.connected ? `подключено · ${p.mcp.calls_today} запросов за сутки` : "Claude, ChatGPT и др.";
   if (key === "notify") {
     const on = [n.evening ? `вечером в ${n.hour}:00` : "", n.weekly ? "обзор недели" : "", n.share_streak ? "серии" : ""].filter(Boolean);
     return on.length ? on.join(" · ") : "выключены";
@@ -2613,6 +2615,7 @@ function renderProfileScreen(section) {
       <div class="card" id="profile-card"></div>`,
     water: () => '<div class="card" id="water-card"></div>',
     health: () => '<div class="card" id="health-card"></div>',
+    mcp: () => '<div class="card" id="mcp-card"></div>',
     notify: () => '<div class="card" id="notify-card"></div>',
     // A plain link: the session cookie goes with it, and an iPhone home-screen app can download it.
     data: () => `<div class="card">
@@ -3077,6 +3080,7 @@ function renderProfile(p) {
   state.profile = p;
   renderCalculator(p);
   renderHealth(p.health);
+  if (p.mcp) renderMcp(p.mcp);
   renderNotify(p.notify);
   renderWaterSettings(p);
 }
@@ -3176,6 +3180,48 @@ function renderHealth(h, token = null) {
   if (h.connected) $("#health-off").onclick = async () => {
     if (!confirm("Отключить? Команда на телефоне перестанет работать.")) return;
     try { await api("/api/profile/health-token", { method: "DELETE" }); renderHealth({ connected: false, last_day: h.last_day }); } catch (err) { toast(err.message); }
+  };
+}
+
+// Your own assistant (Claude, ChatGPT, Cursor) reads the diary over MCP with a personal key (app/mcp_server.py).
+function renderMcp(m, token = null) {
+  const box = $("#mcp-card");
+  if (!box) return;
+  if (token) {
+    const url = `${location.origin}/mcp/k/${token}`, bare = `${location.origin}/mcp`;
+    const field = (label, value) => `<label>${label}</label><div class="row"><input readonly value="${esc(value)}"><button data-copy-text="${esc(value)}">Копировать</button></div>`;
+    box.innerHTML = `
+      <b>Ключ выдан</b>
+      <p class="small">Он показывается один раз. Адрес с ключом — как пароль от дневника: не публикуй его.</p>
+      ${field("Адрес коннектора (ключ внутри)", url)}
+      <ol class="howto small">
+        <li><b>Claude</b> (сайт, Desktop, телефон): «Настройки» → «Коннекторы» → «Добавить свой коннектор» → вставь адрес выше. OAuth-поля оставь пустыми.</li>
+        <li><b>ChatGPT</b>: «Настройки» → «Приложения и коннекторы» → «Расширенные» → включи режим разработчика → «Создать»: адрес выше, авторизация «Нет».</li>
+        <li><b>Cursor, Claude Code и другие</b>, где можно задать заголовок, — адрес без ключа и заголовок:</li>
+      </ol>
+      ${field("Адрес", bare)}
+      ${field("Заголовок Authorization", `Bearer ${token}`)}
+      <p class="muted small">Пример для Claude Code: <code>claude mcp add --transport http kbju ${esc(bare)} --header "Authorization: Bearer ${esc(token)}"</code></p>
+      <button class="block" id="mcp-done">Готово</button>`;
+    box.querySelectorAll("[data-copy-text]").forEach((b) => b.addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText(b.dataset.copyText); toast("Скопировано"); } catch { toast("Не удалось скопировать"); }
+    }));
+    $("#mcp-done").onclick = () => loadProfile();
+    return;
+  }
+  box.innerHTML = `
+    <b>Подключить к своей нейронке</b>
+    <p class="muted small" style="margin:4px 0 10px">${m.connected
+      ? `Ключ выдан. Запросов за последние сутки: ${m.calls_today}. Новый ключ заменит старый — коннектор придётся добавить заново.`
+      : "Твой Claude, ChatGPT или Cursor сможет читать дневник: еду и КБЖУ, вес, шаги, тренировки, программу и замеры — и отвечать по твоим данным. Только чтение: записать или удалить он ничего не может."}</p>
+    <button class="block" id="mcp-token">${m.connected ? "Выдать новый ключ" : "Получить ключ"}</button>
+    ${m.connected ? '<button class="block danger" id="mcp-off" style="margin-top:8px">Отозвать ключ</button>' : ""}`;
+  $("#mcp-token").onclick = async () => {
+    try { renderMcp(m, (await api("/api/profile/mcp-token", { method: "POST" })).token); } catch (err) { toast(err.message); }
+  };
+  if (m.connected) $("#mcp-off").onclick = async () => {
+    if (!confirm("Отозвать ключ? Подключённые нейронки перестанут видеть дневник.")) return;
+    try { await api("/api/profile/mcp-token", { method: "DELETE" }); renderMcp({ connected: false, calls_today: 0 }); } catch (err) { toast(err.message); }
   };
 }
 

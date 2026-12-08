@@ -16,7 +16,7 @@ from sqlalchemy import delete  # noqa: E402
 from app.auth import hash_password  # noqa: E402
 from app.database import SessionLocal, init_db  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import (Activity, ApiCall, ChatMessage, Food, IdempotencyKey, Invite, Meal, Measurement, Profile, Program, PushSubscription, RecipeItem,  # noqa: E402
+from app.models import (Activity, ApiCall, ChatMessage, Food, IdempotencyKey, Invite, McpCall, Meal, Measurement, Profile, Program, PushSubscription, RecipeItem,  # noqa: E402
                         Review, User, Water, Weight, Workout)
 
 
@@ -24,7 +24,7 @@ from app.models import (Activity, ApiCall, ChatMessage, Food, IdempotencyKey, In
 def clean_db():
     init_db()
     with SessionLocal() as db:
-        for model in (IdempotencyKey, ApiCall, Review, ChatMessage, Activity, PushSubscription, Water, Profile, Weight, Measurement, Meal, Invite, RecipeItem, Food, Workout, Program, User):
+        for model in (IdempotencyKey, McpCall, ApiCall, Review, ChatMessage, Activity, PushSubscription, Water, Profile, Weight, Measurement, Meal, Invite, RecipeItem, Food, Workout, Program, User):
             db.execute(delete(model))
         db.commit()
     yield

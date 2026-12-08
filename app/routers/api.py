@@ -22,7 +22,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
-from app import (auth, badges, barcodes, coach, corrections, diary, energy, foods, idempotency, insights, photos, push, recap, recipes,
+from app import (auth, badges, barcodes, coach, corrections, diary, energy, foods, idempotency, insights, mcp_server, photos, push, recap, recipes,
                  review as review_mod, training as tr, usage)
 from app.config import get_settings
 from app.database import SessionLocal, get_db
@@ -1134,6 +1134,8 @@ def _profile_dict(db: Session, user: User, profile: Profile) -> dict:
         "rates": [{"value": k, "label": v} for k, v in energy.RATES.items()],
         "formula": _formula(profile, last_weight, today),
         "android_apk": get_settings().android_apk.is_file(),
+        "mcp": {"connected": profile.mcp_token_hash is not None,
+                "calls_today": mcp_server.calls_today(db, user.id) if profile.mcp_token_hash else 0},
         "health": {"connected": profile.health_token_hash is not None,
                    "last_day": last_activity.isoformat() if last_activity else None},
         "notify": {
@@ -1203,6 +1205,22 @@ def new_health_token(user: User = Depends(auth.current_user), db: Session = Depe
     _profile(db, user).health_token_hash = _token_hash(token)
     db.commit()
     return {"token": token}
+
+
+@router.post("/profile/mcp-token")
+def new_mcp_token(user: User = Depends(auth.current_user), db: Session = Depends(get_db)):
+    """A key for the user's own assistant (MCP, read only); the old one stops working. Shown once."""
+    token = mcp_server.new_key()
+    _profile(db, user).mcp_token_hash = mcp_server.token_hash(token)
+    db.commit()
+    return {"token": token}
+
+
+@router.delete("/profile/mcp-token")
+def drop_mcp_token(user: User = Depends(auth.current_user), db: Session = Depends(get_db)):
+    _profile(db, user).mcp_token_hash = None
+    db.commit()
+    return {"ok": True}
 
 
 @router.delete("/profile/health-token")

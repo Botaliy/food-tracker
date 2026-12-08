@@ -1,0 +1,151 @@
+"""The MCP server at /mcp: the user's own assistant reads their data with a personal key."""
+
+import json
+from datetime import timedelta
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+
+from app import mcp_server
+from app.database import SessionLocal
+from app.main import app
+from app.models import McpCall
+from tests.conftest import make_user
+from tests.test_app import _eat, _local_today
+from tests.test_training import finish, put_set, start
+
+H = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json"}
+INIT = {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test", "version": "1"}}
+
+
+@pytest.fixture(autouse=True)
+def fresh_limits():
+    mcp_server._recent.clear()
+
+
+def rpc(c, method, params=None, *, key=None, url="/mcp"):
+    headers = {**H, **({"Authorization": f"Bearer {key}"} if key else {})}
+    return c.post(url, headers=headers, json={"jsonrpc": "2.0", "id": 1, "method": method, **({"params": params} if params else {})})
+
+
+def call(c, key, tool, **args):
+    r = rpc(c, "tools/call", {"name": tool, "arguments": args}, key=key)
+    assert r.status_code == 200, r.text
+    res = r.json()["result"]
+    text = res["content"][0]["text"]
+    return (json.loads(text) if not res["isError"] else text), res["isError"]
+
+
+def test_key_is_needed_and_replaced_and_revoked(client):
+    anon = TestClient(app)
+    assert rpc(anon, "initialize", INIT).status_code == 401
+    assert rpc(anon, "initialize", INIT, key="ftm_nope").status_code == 401
+    assert client.get("/api/profile").json()["mcp"] == {"connected": False, "calls_today": 0}
+
+    key = client.post("/api/profile/mcp-token").json()["token"]
+    assert key.startswith("ftm_")
+    r = rpc(anon, "initialize", INIT, key=key)
+    assert r.status_code == 200 and r.json()["result"]["serverInfo"]["name"] == "food-tracker"
+    # For clients without headers the key goes in the address.
+    tools = rpc(anon, "tools/list", url=f"/mcp/k/{key}").json()["result"]["tools"]
+    names = {t["name"] for t in tools}
+    assert {"get_profile", "get_day", "get_diary", "get_weight", "get_workouts", "get_program",
+            "get_training_stats", "get_exercise_history", "get_measurements"} <= names
+    assert all(t["annotations"]["readOnlyHint"] for t in tools)
+    assert rpc(anon, "tools/list", url="/mcp/k/ftm_wrong").status_code == 401
+
+    newer = client.post("/api/profile/mcp-token").json()["token"]
+    assert rpc(anon, "tools/list", key=key).status_code == 401
+    assert rpc(anon, "tools/list", key=newer).status_code == 200
+    assert client.get("/api/profile").json()["mcp"]["connected"]
+    client.delete("/api/profile/mcp-token")
+    assert rpc(anon, "tools/list", key=newer).status_code == 401
+
+
+def test_tools_read_the_diary(client):
+    today = _local_today()
+    yesterday = today - timedelta(days=1)
+    _eat(client, f"{today}T09:00:00", 200, grams=150)
+    _eat(client, f"{yesterday}T13:00:00", 100, grams=500)
+    client.put("/api/weight", json={"kg": 80.4, "date": yesterday.isoformat()})
+    client.put("/api/weight", json={"kg": 80.0, "date": today.isoformat()})
+    key = client.post("/api/profile/mcp-token").json()["token"]
+    c = TestClient(app)
+
+    prof, _ = call(c, key, "get_profile")
+    assert prof["today"] == today.isoformat() and prof["goals_per_day"]["kcal"] == 2000
+    assert prof["last_weight"] == {"date": today.isoformat(), "kg": 80.0}
+
+    day, _ = call(c, key, "get_day")
+    assert day["totals"]["kcal"] == 300 and day["left"]["kcal"] == 1700
+    assert day["meals"][0]["items"][0] == {"name": "x", "grams": 150, "kcal": 300.0, "protein": 15.0, "fat": 0.0, "carbs": 0.0}
+
+    diary, _ = call(c, key, "get_diary", date_from=yesterday.isoformat())
+    assert [d["kcal"] for d in diary["days"]] == [500, 300] and diary["logged_days"] == 2
+    assert diary["days"][0]["weight_kg"] == 80.4
+
+    weight, _ = call(c, key, "get_weight", days=30)
+    assert [w["kg"] for w in weight["weigh_ins"]] == [80.4, 80.0] and weight["outlook"]["last"]["kg"] == 80.0
+
+    err, is_error = call(c, key, "get_diary", date_from=(today - timedelta(days=200)).isoformat())
+    assert is_error and "92" in err
+    err, is_error = call(c, key, "get_day", date="вчера")
+    assert is_error and "YYYY-MM-DD" in err
+
+    # The log: one line per call, errors included.
+    with SessionLocal() as db:
+        log = db.scalars(select(McpCall).order_by(McpCall.id)).all()
+    assert [r.tool for r in log] == ["get_profile", "get_day", "get_diary", "get_weight", "get_diary", "get_day"]
+    assert log[-1].error and log[0].error is None
+    assert client.get("/api/profile").json()["mcp"]["calls_today"] == 6
+
+
+def test_tools_read_training(client):
+    w = start(client, "Жим штанги лёжа")
+    we = w["exercises"][0]["id"]
+    put_set(client, w, we, 1, weight_kg=60, reps=8)
+    put_set(client, w, we, 2, weight_kg=62.5, reps=6)
+    assert finish(client, w).status_code == 200
+    key = client.post("/api/profile/mcp-token").json()["token"]
+    c = TestClient(app)
+
+    got, _ = call(c, key, "get_workouts")
+    ex = got["workouts"][0]["exercises"][0]
+    assert ex["name"] == "Жим штанги лёжа" and ex["sets"] == [{"weight_kg": 60, "reps": 8}, {"weight_kg": 62.5, "reps": 6}]
+
+    hist, _ = call(c, key, "get_exercise_history", name="жим штанги")
+    assert hist["name"] == "Жим штанги лёжа" and hist["records"]["best_weight"]["weight_kg"] == 62.5
+    err, is_error = call(c, key, "get_exercise_history", name="Становая")
+    assert is_error and "Жим штанги лёжа" in err
+
+    assert call(c, key, "get_program")[0] == {"program": None}
+    stats, is_error = call(c, key, "get_training_stats")
+    assert not is_error and "summary" in stats
+    assert call(c, key, "get_measurements")[0] == {"measurements": []}
+
+
+def test_only_own_data(client, db):
+    _eat(client, f"{_local_today()}T09:00:00", 200, grams=100)
+    make_user(db, "bob")
+    bob = TestClient(app)
+    assert bob.post("/api/auth/login", json={"username": "bob", "password": "password1"}).status_code == 200
+    bob_key = bob.post("/api/profile/mcp-token").json()["token"]
+    day, _ = call(TestClient(app), bob_key, "get_day")
+    assert day["meals"] == [] and day["totals"]["kcal"] == 0
+
+
+def test_rate_limits(client, monkeypatch):
+    key = client.post("/api/profile/mcp-token").json()["token"]
+    c = TestClient(app)
+    monkeypatch.setattr(mcp_server, "PER_MINUTE", 3)
+    for _ in range(3):
+        assert rpc(c, "tools/list", key=key).status_code == 200
+    r = rpc(c, "tools/list", key=key)
+    assert r.status_code == 429 and r.headers["Retry-After"]
+
+    mcp_server._recent.clear()
+    monkeypatch.setattr(mcp_server, "PER_DAY", 1)
+    assert not call(c, key, "get_profile")[1]
+    err, is_error = call(c, key, "get_profile")
+    assert is_error and "сутки" in err

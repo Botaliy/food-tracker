@@ -180,6 +180,8 @@ class Profile(Base):
     goal_weight_kg: Mapped[float | None] = mapped_column(Float, nullable=True)
     # sha256 of the Shortcut's token: the token itself is shown once and never stored.
     health_token_hash: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True)
+    # sha256 of the key the user's own assistant reads their data with over MCP (app.mcp_server). Shown once.
+    mcp_token_hash: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True)
     # Reminders (sent only to devices that subscribed to push).
     remind_evening: Mapped[bool] = mapped_column(Boolean, default=True)
     remind_hour: Mapped[int] = mapped_column(Integer, default=21)  # local hour
@@ -435,6 +437,20 @@ class IdempotencyKey(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     key: Mapped[str] = mapped_column(String(64))
     ref_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+
+
+class McpCall(Base):
+    """One tool call from a user's own assistant over MCP: for the log and the daily cap."""
+
+    __tablename__ = "mcp_calls"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    tool: Mapped[str] = mapped_column(String(40))
+    args: Mapped[str] = mapped_column(String(300), default="")
+    ms: Mapped[int] = mapped_column(Integer, default=0)
+    error: Mapped[str | None] = mapped_column(String(300), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
 
 
