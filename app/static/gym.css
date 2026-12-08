@@ -350,6 +350,10 @@ button.gym-exlink {
 .wkf .wkf-go { height: 72px; border-radius: 22px; border: 0; background: var(--accent); color: var(--on-accent); font-size: 22px; font-weight: 800; letter-spacing: -.2px; }
 .wkf .wkf-2nd { height: 56px; border-radius: 18px; background: none; border: 1px solid var(--line); font-size: 16px; font-weight: 650; display: flex; align-items: center; justify-content: center; gap: 8px; }
 .wkf-2nd .ic { width: 20px; height: 20px; color: var(--muted); }
+.wkf-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.wkf-pair .wkf-2nd { min-width: 0; padding: 0 8px; white-space: nowrap; }
+.wkf-short { display: none; }
+@media (max-width: 359px) { .wkf-long { display: none; } .wkf-short { display: inline; } }
 
 /* typing a number: only the card stays, the keyboard takes the rest */
 html.wk-typing .wkf-title, html.wk-typing .wkf-sets, html.wk-typing .wkf-bar { display: none; }
@@ -422,4 +426,7 @@ button.sh-btn.danger { color: var(--danger); background: none; }
   .wk-dial-time.long { font-size: 44px; }
   .wk-dial-time.xlong { font-size: 34px; }
   .wkf .wk-rest-btns button { height: 56px; }
+  .wkf.is-rest .wkf-sets { display: none; }
+  .wkf .wkf-2nd { height: 52px; }
+  .wkf-pair .wkf-2nd { font-size: 15px; }
 }

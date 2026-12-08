@@ -3714,16 +3714,19 @@ function wkCardHtml(x, mode) {
 function wkBarHtml(x, mode) {
   const go = (act, text) => `<button class="wkf-go" data-act="${act}">${text}</button>`;
   const second = (act, text, ico = "") => `<button class="wkf-2nd" data-act="${act}">${ico}${text}</button>`;
+  // «Завершить» is always one tap away, except mid-set: the workout can end before every exercise is done.
+  const finish = second("wk-finish", "Завершить", ICONS.flag);
+  const pair = (a, b) => `<div class="wkf-pair">${a}${b}</div>`;
   let html;
   if (mode === "empty") html = second("wk-coach", "Спросить коуча", ICONS.chat) + go("wk-add-ex", "Добавить упражнение");
-  else if (mode === "skipped") html = go("wk-unskip", "Вернуть упражнение");
+  else if (mode === "skipped") html = finish + go("wk-unskip", "Вернуть упражнение");
   else if (mode === "run") html = go("wk-end", "Закончил");
   else if (mode === "entry") html = second("wk-entry-cancel", "Отмена") + go("wk-entry-save", "Записать");
   else if (mode === "done") html = second("wk-start", "Ещё подход", ICONS.plus) + go("wk-finish", "Завершить тренировку");
   else {
     const m = x.exercise.measure, n = x.sets.length;
     const start = m === "distance" ? "Начать" : n ? `Начать подход ${n + 1}` : "Начать подход";
-    html = (mode === "rest" ? "" : second("wk-manual", m === "distance" ? "Записать вручную" : "Записать без секундомера", ICONS.pencil)) + go("wk-start", start);
+    html = (mode === "rest" ? finish : pair(second("wk-manual", '<span class="wkf-long">Записать вручную</span><span class="wkf-short">Вручную</span>', ICONS.pencil), finish)) + go("wk-start", start);
   }
   return `<div class="wkf-bar">${html}</div>`;
 }
