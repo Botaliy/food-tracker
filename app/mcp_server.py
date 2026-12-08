@@ -45,6 +45,8 @@ PER_MINUTE = 60
 PER_DAY = 2000
 
 _user_id: contextvars.ContextVar[int | None] = contextvars.ContextVar("mcp_user_id", default=None)
+# Who asked, for the log: "mcp", or "gpt" for the same tools called as REST actions (app.routers.ext).
+_via: contextvars.ContextVar[str] = contextvars.ContextVar("mcp_via", default="mcp")
 
 
 def token_hash(token: str) -> str:
@@ -174,11 +176,12 @@ def _run(tool: str, args: dict, fn) -> str:
             raise
         finally:
             db.rollback()
-            db.add(McpCall(user_id=user.id, tool=tool, ms=round((monotonic() - t0) * 1000),
+            via = _via.get()
+            db.add(McpCall(user_id=user.id, tool=tool if via == "mcp" else f"{via}:{tool}", ms=round((monotonic() - t0) * 1000),
                            args=json.dumps({k: v for k, v in args.items() if v is not None}, ensure_ascii=False)[:300],
                            error=error[:300] if error else None))
             db.commit()
-            logger.info("mcp user=%s tool=%s args=%s %s", user.id, tool, args, error or "ok")
+            logger.info("%s user=%s tool=%s args=%s %s", via, user.id, tool, args, error or "ok")
 
 
 @server.tool(annotations=READ, structured_output=False)
@@ -375,7 +378,7 @@ _recent: dict[int, deque] = defaultdict(deque)
 _recent_lock = threading.Lock()
 
 
-def _allow(user_id: int) -> bool:
+def allow(user_id: int) -> bool:
     """At most PER_MINUTE requests a minute per user, whatever they are."""
     now = monotonic()
     with _recent_lock:
@@ -388,11 +391,21 @@ def _allow(user_id: int) -> bool:
         return True
 
 
-def _key_user(token: str) -> int | None:
+def key_user(token: str) -> int | None:
     if not token.startswith(KEY_PREFIX):
         return None
     with SessionLocal() as db:
         return db.scalar(select(Profile.user_id).where(Profile.mcp_token_hash == token_hash(token)))
+
+
+def call_as(user_id: int, via: str, tool, **args) -> str:
+    """A tool called outside MCP (a REST action) for the given user: same answer, log and caps."""
+    tokens = _user_id.set(user_id), _via.set(via)
+    try:
+        return tool(**args)
+    finally:
+        _user_id.reset(tokens[0])
+        _via.reset(tokens[1])
 
 
 def _bearer(scope) -> str:
@@ -413,10 +426,10 @@ async def _handle(scope, receive, send):
     token = scope.get("path_params", {}).get("token") or _bearer(scope)
     if not token:
         return await _unauthorized("Нужен ключ: Authorization: Bearer <ключ> или адрес /mcp/k/<ключ>")(scope, receive, send)
-    uid = _key_user(token)
+    uid = key_user(token)
     if uid is None:
         return await _unauthorized("Неверный или отозванный ключ")(scope, receive, send)
-    if not _allow(uid):
+    if not allow(uid):
         return await JSONResponse({"error": f"Не больше {PER_MINUTE} запросов в минуту"}, status_code=429,
                                   headers={"Retry-After": "30"})(scope, receive, send)
     # The transport serves its one path; the key part of the address is not its business.

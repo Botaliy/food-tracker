@@ -109,6 +109,8 @@ curl -s https://<домен>/mcp -H "Authorization: Bearer $KEY" -H 'Content-Typ
 
 Или MCP Inspector: `npx @modelcontextprotocol/inspector`, транспорт Streamable HTTP, адрес с ключом.
 
+**Свой GPT в ChatGPT.** Свой MCP-сервер в ChatGPT официально подключают только Pro и Business. Поэтому те же инструменты есть и как обычный REST под `/api/ext/*`: тот же ключ в `Authorization: Bearer`, тот же лог (в `mcp_calls` с приставкой `gpt:`) и те же лимиты. Код — `app/routers/ext.py`. Схема для «Импортировать из URL» в редакторе GPT: `https://<домен>/api/ext/openapi.json`. Пошаговая инструкция и готовый текст инструкций для GPT показываются в профиле вместе с ключом. Каждый делает свой GPT со своим ключом и доступом «Только мне»: GPT с ключом внутри показывает данные владельца ключа любому, с кем им поделились.
+
 **Этап 2 (не сделан):**
 - **OAuth 2.1 и dynamic client registration (RFC 7591).** Тогда коннектор подключается кнопкой, без ручного ключа: клиент сам регистрируется, пользователь входит своим логином и подтверждает доступ. Что для этого нужно:
   - `/.well-known/oauth-protected-resource` и `/.well-known/oauth-authorization-server`;

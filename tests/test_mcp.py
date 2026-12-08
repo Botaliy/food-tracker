@@ -191,3 +191,40 @@ def test_health_data_is_marked(client):
     assert "сне" in init["instructions"]
     tools = {t["name"]: t for t in rpc(c, "tools/list", key=key).json()["result"]["tools"]}
     assert "Сна" in tools["get_day"]["description"]
+
+
+# ---------- the same tools as REST, for a custom GPT's Actions ----------
+
+def test_gpt_actions_schema_and_calls(client, monkeypatch):
+    today = _local_today()
+    _eat(client, f"{today}T09:00:00", 200, grams=150)
+    key = client.post("/api/profile/mcp-token").json()["token"]
+    c = TestClient(app)
+
+    schema = c.get("/api/ext/openapi.json").json()
+    assert schema["openapi"].startswith("3.1") and schema["servers"] == [{"url": "http://testserver"}]
+    ops = {op["operationId"]: op for path in schema["paths"].values() for op in path.values()}
+    assert set(ops) == {"getProfile", "getDay", "getMeals", "getDiary", "getWeight", "getWorkouts", "getProgram",
+                        "getTrainingStats", "getExerciseHistory", "getMeasurements"}
+    assert all(len(op["description"]) <= 300 and op["description"] for op in ops.values())
+    assert not any(p["in"] == "header" for op in ops.values() for p in op["parameters"])
+    assert schema["security"] == [{"key": []}] and schema["components"]["securitySchemes"]["key"]["scheme"] == "bearer"
+
+    assert c.get("/api/ext/day").status_code == 401
+    assert c.get("/api/ext/day", headers={"Authorization": "Bearer ftm_nope"}).status_code == 401
+    h = {"Authorization": f"Bearer {key}"}
+    day = c.get("/api/ext/day", headers=h).json()
+    assert day["totals"]["kcal"] == 300 and day["meals"][0]["time"] == "09:00"
+    assert c.get("/api/ext/meals", params={"date_from": today.isoformat()}, headers=h).json()["meals"][0]["totals"]["kcal"] == 300
+    bad = c.get("/api/ext/diary", params={"date_from": "2020-01-01"}, headers=h)
+    assert bad.status_code == 400 and "92" in bad.json()["detail"]
+    assert c.get("/api/ext/weight", params={"days": 9999}, headers=h).status_code == 422
+    assert c.get("/api/ext/program", headers=h).json() == {"program": None}
+
+    with SessionLocal() as db:
+        assert [r.tool for r in db.scalars(select(McpCall).order_by(McpCall.id))] == ["gpt:get_day", "gpt:get_meals", "gpt:get_diary", "gpt:get_program"]
+
+    mcp_server._recent.clear()
+    monkeypatch.setattr(mcp_server, "PER_MINUTE", 1)
+    assert c.get("/api/ext/profile", headers=h).status_code == 200
+    assert c.get("/api/ext/profile", headers=h).status_code == 429

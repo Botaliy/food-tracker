@@ -3183,25 +3183,48 @@ function renderHealth(h, token = null) {
   };
 }
 
-// Your own assistant (Claude, ChatGPT, Cursor) reads the diary over MCP with a personal key (app/mcp_server.py).
+// Your own assistant (Claude, ChatGPT, Cursor) reads the diary over MCP with a personal key (app/mcp_server.py);
+// a custom GPT reads the same tools as REST actions (app/routers/ext.py), which works on any paid ChatGPT plan.
+const GPT_INSTRUCTIONS = `Ты мой нутрициолог и тренер. Отвечай по-русски, коротко и по делу.
+Мои данные — в действиях (Actions): сначала вызови getProfile, чтобы узнать сегодняшнюю дату и норму; потом бери нужное: getDay, getMeals, getDiary, getWeight, getWorkouts, getProgram, getTrainingStats, getExerciseHistory, getMeasurements.
+Опирайся только на мои данные; чего в них нет (сна, пульса вне тренировок, состава тела), не придумывай — так и скажи.
+День без записей — не записан, а не голодовка. Активные калории из Apple Health уже включают тренировки.`;
+
 function renderMcp(m, token = null) {
   const box = $("#mcp-card");
   if (!box) return;
   if (token) {
-    const url = `${location.origin}/mcp/k/${token}`, bare = `${location.origin}/mcp`;
-    const field = (label, value) => `<label>${label}</label><div class="row"><input readonly value="${esc(value)}"><button data-copy-text="${esc(value)}">Копировать</button></div>`;
+    const url = `${location.origin}/mcp/k/${token}`, bare = `${location.origin}/mcp`, schema = `${location.origin}/api/ext/openapi.json`;
+    const field = (label, value, area = false) => `<label>${label}</label><div class="row">${area
+      ? `<textarea readonly rows="4">${esc(value)}</textarea>` : `<input readonly value="${esc(value)}">`}<button data-copy-text="${esc(value)}">Копировать</button></div>`;
     box.innerHTML = `
       <b>Ключ выдан</b>
-      <p class="small">Он показывается один раз. Адрес с ключом — как пароль от дневника: не публикуй его.</p>
-      ${field("Адрес коннектора (ключ внутри)", url)}
+      <p class="small">Он показывается один раз — подключи всё нужное сейчас. Ключ и адрес с ним — как пароль от дневника: не публикуй и не делись своим GPT.</p>
+
+      <p style="margin:14px 0 4px"><b>ChatGPT — свой GPT</b> <span class="muted small">(любой платный тариф, потом и на телефоне)</span></p>
       <ol class="howto small">
-        <li><b>Claude</b> (сайт, Desktop, телефон): «Настройки» → «Коннекторы» → «Добавить свой коннектор» → вставь адрес выше. OAuth-поля оставь пустыми.</li>
-        <li><b>ChatGPT</b>: «Настройки» → «Приложения и коннекторы» → «Расширенные» → включи режим разработчика → «Создать»: адрес выше, авторизация «Нет».</li>
-        <li><b>Cursor, Claude Code и другие</b>, где можно задать заголовок, — адрес без ключа и заголовок:</li>
+        <li>На компьютере открой chatgpt.com → «GPTs» → «Создать» → вкладка «Настроить».</li>
+        <li>Название — например «Мой дневник». В «Инструкции» вставь текст ниже.</li>
+        <li>Внизу «Создать новое действие» → «Импортировать из URL» → вставь ссылку на схему.</li>
+        <li>«Аутентификация» → «Ключ API», тип «Bearer» → вставь ключ.</li>
+        <li>«Создать» → доступ «Только мне». Спроси: «Что я ел вчера?» — и разреши доступ к сайту.</li>
       </ol>
+      ${field("Ссылка на схему", schema)}
+      ${field("Ключ", token)}
+      ${field("Инструкции", GPT_INSTRUCTIONS, true)}
+
+      <p style="margin:14px 0 4px"><b>Claude</b> <span class="muted small">(сайт, Desktop, телефон)</span></p>
+      <ol class="howto small">
+        <li>«Настройки» → «Коннекторы» → «Добавить свой коннектор» → вставь адрес ниже, OAuth-поля оставь пустыми.</li>
+        <li>В чате включи коннектор в меню инструментов.</li>
+      </ol>
+      ${field("Адрес коннектора (ключ внутри)", url)}
+      <p class="muted small">Тот же адрес подходит для «Add custom MCP server» в ChatGPT на тарифах Pro и Business (chatgpt.com/plugins, авторизация «No authentication»).</p>
+
+      <p style="margin:14px 0 4px"><b>Cursor, Claude Code и другие</b> <span class="muted small">(адрес и заголовок)</span></p>
       ${field("Адрес", bare)}
       ${field("Заголовок Authorization", `Bearer ${token}`)}
-      <p class="muted small">Пример для Claude Code: <code>claude mcp add --transport http kbju ${esc(bare)} --header "Authorization: Bearer ${esc(token)}"</code></p>
+      <p class="muted small">Claude Code: <code>claude mcp add --transport http kbju ${esc(bare)} --header "Authorization: Bearer ${esc(token)}"</code></p>
       <button class="block" id="mcp-done">Готово</button>`;
     box.querySelectorAll("[data-copy-text]").forEach((b) => b.addEventListener("click", async () => {
       try { await navigator.clipboard.writeText(b.dataset.copyText); toast("Скопировано"); } catch { toast("Не удалось скопировать"); }
@@ -3213,7 +3236,7 @@ function renderMcp(m, token = null) {
     <b>Подключить к своей нейронке</b>
     <p class="muted small" style="margin:4px 0 10px">${m.connected
       ? `Ключ выдан. Запросов за последние сутки: ${m.calls_today}. Новый ключ заменит старый — коннектор придётся добавить заново.`
-      : "Твой Claude, ChatGPT или Cursor сможет читать дневник: еду и КБЖУ, вес, шаги, тренировки, программу и замеры — и отвечать по твоим данным. Только чтение: записать или удалить он ничего не может."}</p>
+      : "Твой ChatGPT, Claude или Cursor сможет читать дневник: еду и КБЖУ, вес, шаги, тренировки, программу и замеры — и отвечать по твоим данным. Только чтение: записать или удалить он ничего не может. После ключа будет пошаговая инструкция для каждой нейронки."}</p>
     <button class="block" id="mcp-token">${m.connected ? "Выдать новый ключ" : "Получить ключ"}</button>
     ${m.connected ? '<button class="block danger" id="mcp-off" style="margin-top:8px">Отозвать ключ</button>' : ""}`;
   $("#mcp-token").onclick = async () => {

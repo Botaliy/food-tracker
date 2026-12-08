@@ -13,7 +13,7 @@ from starlette.staticfiles import StaticFiles
 from app.config import BASE_DIR, get_settings
 from app import mcp_server, photos, push, reminders
 from app.database import SessionLocal, init_db
-from app.routers import admin, api, training
+from app.routers import admin, api, ext, training
 
 logging.basicConfig(level=logging.INFO)
 
@@ -59,6 +59,7 @@ app.add_middleware(
 app.include_router(api.router)
 app.include_router(training.router)
 app.include_router(admin.router)
+app.include_router(ext.router)
 # The user's own assistant reads their data here (app.mcp_server): the key in a header, or in the address.
 app.add_route("/mcp", mcp_server.asgi, include_in_schema=False)
 app.add_route("/mcp/k/{token}", mcp_server.asgi, include_in_schema=False)
