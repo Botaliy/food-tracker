@@ -574,16 +574,27 @@ def _compact(d: dict) -> dict:
     return {k: v for k, v in d.items() if v is not None}
 
 
+def finished_workouts(db: Session, user_id: int, limit: int, first: date | None = None, last: date | None = None,
+                      with_exercises: bool = False) -> list[Workout]:
+    """Finished workouts, newest first, with their exercises and sets loaded. with_exercises: only those
+    with an exercise (a watch-only record has none)."""
+    q = select(Workout).where(Workout.user_id == user_id, Workout.in_progress.is_(False))
+    if first is not None:
+        q = q.where(Workout.day >= first)
+    if last is not None:
+        q = q.where(Workout.day <= last)
+    if with_exercises:
+        q = q.where(exists().where(WorkoutExercise.workout_id == Workout.id))
+    return list(db.scalars(
+        q.options(selectinload(Workout.exercises).selectinload(WorkoutExercise.sets),
+                  selectinload(Workout.exercises).selectinload(WorkoutExercise.exercise))
+        .order_by(Workout.day.desc(), Workout.id.desc()).limit(limit)))
+
+
 def coach_recent_workouts(db: Session, user: User) -> list[dict]:
     """The last finished workouts with sets, newest first: what to compare a workout with and what to review."""
     first = diary.today(user) - timedelta(days=RECENT_DAYS - 1)
-    rows = db.scalars(
-        select(Workout).where(Workout.user_id == user.id, Workout.in_progress.is_(False), Workout.day >= first,
-                              exists().where(WorkoutExercise.workout_id == Workout.id))
-        .options(selectinload(Workout.exercises).selectinload(WorkoutExercise.sets),
-                 selectinload(Workout.exercises).selectinload(WorkoutExercise.exercise))
-        .order_by(Workout.day.desc(), Workout.id.desc()).limit(RECENT_LIMIT)
-    ).all()
+    rows = finished_workouts(db, user.id, RECENT_LIMIT, first=first, with_exercises=True)
     day_names = dict(db.execute(select(ProgramDay.id, ProgramDay.name)
                                 .where(ProgramDay.id.in_({w.program_day_id for w in rows if w.program_day_id}))).all())
     return [{"date": w.day.isoformat(), "time": w.started, "kind": w.kind, "minutes": w.minutes,

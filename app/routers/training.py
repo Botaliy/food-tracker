@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import exists, func, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session
 
 from app import auth, diary, exercise_catalog, idempotency
 from app import training as tr
@@ -397,13 +397,7 @@ def current_workout(user: User = Depends(auth.current_user), db: Session = Depen
 def last_workouts(limit: int = Query(5, ge=1, le=20), user: User = Depends(auth.current_user),
                   db: Session = Depends(get_db)):
     """Finished workouts with exercises, newest first: what «Повторить» offers."""
-    rows = db.scalars(
-        select(Workout).where(Workout.user_id == user.id, Workout.in_progress.is_(False),
-                              exists().where(WorkoutExercise.workout_id == Workout.id))
-        .options(selectinload(Workout.exercises).selectinload(WorkoutExercise.sets),
-                 selectinload(Workout.exercises).selectinload(WorkoutExercise.exercise))
-        .order_by(Workout.day.desc(), Workout.id.desc()).limit(limit)
-    ).all()
+    rows = tr.finished_workouts(db, user.id, limit, with_exercises=True)
     return [{"id": w.id, "day": w.day.isoformat(), "kind": w.kind, "minutes": w.minutes,
              "sets_count": sum(len(e.sets) for e in w.exercises),
              "exercises": [e.exercise.name for e in w.exercises]} for w in rows]

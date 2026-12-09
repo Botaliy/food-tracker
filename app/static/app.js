@@ -642,7 +642,9 @@ sheetBody.addEventListener("click", (e) => {
   if (pick) saveReserve(Number(pick.dataset.reserve));
 });
 
-const kgFmt = (n) => String(r1(n)).replace(".", ",");
+// One decimal with a comma: 80,9 kg, 1,5 l, 2,4 g, 92,5 cm.
+const decFmt = (n) => String(r1(n)).replace(".", ",");
+const kgFmt = decFmt;
 
 // One row of small tiles: weight, water, streak. Water drops out when it isn't tracked.
 function quickTiles(day) {
@@ -823,7 +825,7 @@ function streaksRow(st, { others = false } = {}) {
 }
 
 // Fibre, sugar, salt: a quiet reference line, not a goal to fail. Only the salt limit gets a colour.
-const gFmt = (n) => String(r1(n)).replace(".", ",");
+const gFmt = decFmt;
 function nutrientLine(t, refs) {
   if (t.fiber == null && t.sugar == null && t.salt == null) return "";
   const item = (label, value, cls = "") => `<span class="nut-item ${cls}">${label} <b>${value}</b></span>`;
@@ -1065,9 +1067,6 @@ app.addEventListener("click", (e) => {
     openRecap();
   } else if (act === "save-weight") {
     saveWeight();
-  } else if (act === "ex-history") {
-    const ex = state.training?.exercises.find((x) => x.id === Number(e.target.closest("[data-ex]").dataset.ex));
-    if (ex) openExerciseHistory(ex.id, ex.name, ex.measure);
   } else if (act === "gym-stats") {
     loadTraining("stats");
   } else if (act === "meas-add") {
@@ -1313,50 +1312,6 @@ function exFmt(measure, v) {
 }
 const trendCls = (a, b) => (a == null || b == null || a === b ? "flat" : b > a ? "up" : "down");
 
-function weeksChart(weeks) {
-  const W = 320, H = 110, top = 14, bottom = 18, n = weeks.length;
-  const max = Math.max(3, ...weeks.map((w) => w.workouts));
-  const slot = W / n, bw = Math.min(26, slot - 8), base = H - bottom;
-  const bars = weeks.map((w, i) => {
-    const x = i * slot + (slot - bw) / 2, h = w.workouts ? Math.max(3, (base - top) * (w.workouts / max)) : 0;
-    return `<g class="b">${h ? `<rect x="${x}" y="${base - h}" width="${bw}" height="${h}" rx="${Math.min(4, h / 2)}"><title>${w.workouts} · ${w.minutes} мин · ${w.sets} ${setsWord(w.sets)}</title></rect>
-      <text x="${x + bw / 2}" y="${base - h - 3}" text-anchor="middle">${w.workouts}</text>` : ""}</g>`;
-  }).join("");
-  const tick = (i, anchor) => `<text x="${anchor === "start" ? i * slot : anchor === "end" ? (i + 1) * slot : (i + 0.5) * slot}" y="${H - 4}" text-anchor="${anchor}">${esc(shortDate(weeks[i].start))}</text>`;
-  return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Тренировок в неделю">
-    <line class="base" x1="0" x2="${W}" y1="${base}" y2="${base}"/>${bars}${tick(0, "start")}${tick(n - 1, "end")}</svg>`;
-}
-
-function trainingCard(t) {
-  const total = t?.weeks?.reduce((a, w) => a + w.workouts, 0) || 0;
-  if (!total) return "";
-  return `<div class="card">
-    <div class="row between"><b>Прогресс</b><span class="muted small">${total} ${plural(total, "тренировка", "тренировки", "тренировок")} за 8 недель</span></div>
-    ${weeksChart(t.weeks)}
-    <p class="muted small" style="margin:4px 0 0">Тренировок в неделю</p>
-    ${t.exercises.length ? `<div class="ex-progress">${t.exercises.map((e) => `<button class="ex-prog" data-act="ex-history" data-ex="${e.id}">
-      <span class="grow">${esc(e.name)}</span>
-      <span class="ex-prog-val ${trendCls(e.first, e.last)}">${e.first === e.last ? exFmt(e.measure, e.last) : `${exFmt(e.measure, e.first).replace(/ \S+$/, "")} → ${exFmt(e.measure, e.last)}`}</span>
-      <span class="muted">${ICONS.right}</span></button>`).join("")}</div>
-      <p class="muted small" style="margin:8px 0 0">За 90 дней, у силовых — расчётный максимум на 1 повтор.</p>` : ""}
-  </div>`;
-}
-
-let exHistory = null; // { id, name, measure, list }
-async function openExerciseHistory(id, name, measure) {
-  openSheet(`<div class="row between"><h2>${esc(name)}</h2><button class="ghost" data-close aria-label="Закрыть">${ICONS.close}</button></div>
-    <div id="ex-hist"><div class="skeleton"></div><div class="skeleton"></div></div>`);
-  let list;
-  try { list = await api(`/api/exercises/${id}/history`); } catch (err) {
-    const box = $("#ex-hist");
-    if (box) box.innerHTML = `<p class="muted small">${esc(err.status === 0 ? "Нет сети — история откроется, когда появится связь" : err.message)}</p>`;
-    return;
-  }
-  exHistory = { id, name, measure, list };
-  const box = $("#ex-hist");
-  if (box) box.innerHTML = exHistoryHtml(list, name, measure);
-}
-
 // An exercise's sessions from /api/exercises/{id}/history: the chart, then the sets, newest first.
 function exHistoryHtml(list, name, measure) {
   if (!list.length) return '<p class="muted small">Завершённых подходов пока нет.</p>';
@@ -1367,7 +1322,7 @@ function exHistoryHtml(list, name, measure) {
     <div class="hist-list">${list.slice().reverse().map((h) => `<div class="hist-row"><span class="muted">${esc(shortDate(h.date))}</span><span>${esc(h.sets)}</span></div>`).join("")}</div>`;
 }
 
-const cmFmt = (n) => String(r1(n)).replace(".", ",");
+const cmFmt = decFmt;
 const cmDelta = (d) => (Math.abs(d) < 0.05 ? "±0" : `${d > 0 ? "+" : "−"}${cmFmt(Math.abs(d))}`);
 
 function measuresCard(m) {
@@ -4066,48 +4021,36 @@ async function openCoachWith(text, send, topic = null) {
   ta.setSelectionRange(text.length, text.length);
 }
 
-let exResults = [], exTimer = null, exQuery = "";
+// The workout's «+ упражнение»: the catalog list of «Тренировки» (gymExListHtml), a tap adds the exercise.
+let exPick = null; // { q, list, error }
+let exTimer = null;
 function openExercisePicker() {
+  exPick = { q: "", list: null, error: "" };
   openSheet(`
     <div class="row between"><h2>Упражнение</h2><button class="ghost" data-close aria-label="Закрыть">${ICONS.close}</button></div>
     <span class="search-field">${ICONS.search}<input id="ex-q" type="search" placeholder="Найти упражнение" aria-label="Найти упражнение" autocomplete="off" enterkeyhint="search"></span>
-    <div id="ex-results" class="ex-results"><div class="skeleton"></div><div class="skeleton"></div></div>`);
+    <div id="ex-results" class="ex-results">${exPickHtml()}</div>`);
   searchExercises("");
 }
 function searchExercises(q) {
   clearTimeout(exTimer);
-  exQuery = q;
+  const pick = exPick;
+  pick.q = q;
   exTimer = setTimeout(async () => {
     try {
       const found = await api(`/api/exercises?q=${encodeURIComponent(q)}`);
-      if (exQuery !== q) return;
-      exResults = found;
+      if (exPick !== pick || pick.q !== q) return;
+      Object.assign(pick, { list: found, error: "" });
     } catch (err) {
-      const box = $("#ex-results");
-      if (box) box.innerHTML = `<p class="muted small">${esc(err.status === 0 ? "Нет сети — добавить упражнение можно, когда появится связь" : err.message)}</p>`;
-      return;
+      if (exPick !== pick || pick.q !== q) return;
+      if (err.status === 401) { closeSheet(); return renderAuth(); }
+      pick.error = gymFail(err, "список");
     }
-    renderExercises(q);
+    const box = $("#ex-results");
+    if (box) box.innerHTML = exPickHtml();
   }, q ? 250 : 0);
 }
-function renderExercises(q) {
-  const box = $("#ex-results");
-  if (!box) return;
-  const row = (e) => `<button class="ex-row" data-ex-pick="${e.id}"><b>${esc(e.name)}</b>
-    <span class="small muted">${esc(e.muscle)} · ${esc(e.equipment)}${e.own ? " · моё" : ""}</span></button>`;
-  let html;
-  if (q) html = exResults.map(row).join("") || '<p class="muted small">Такого в списке нет</p>';
-  else {
-    const recent = exResults.filter((e) => e.recent);
-    html = (recent.length ? `<h3 class="sub">Недавние</h3>${recent.slice(0, 8).map(row).join("")}` : "")
-      + MUSCLES.map((m) => { const list = exResults.filter((e) => e.muscle === m); return list.length ? `<h3 class="sub">${m}</h3>${list.map(row).join("")}` : ""; }).join("");
-  }
-  const key = q.trim().toLowerCase();
-  if (key && !exResults.some((e) => e.name.toLowerCase() === key)) {
-    html += `<button class="ghost-line block with-ico ex-new-btn" data-ex-new>${ICONS.plus}<span>Создать «${esc(q.trim())}»</span></button>`;
-  }
-  box.innerHTML = html;
-}
+const exPickHtml = () => gymExListHtml(exPick, "data-ex-pick", "") + exNewButton(exPick, "data-ex-new");
 function exCreateForm(name, attr = "data-ex-create") {
   return `<div class="card ex-new" data-name="${esc(name)}"><b>${esc(name)}</b>
     <label>Как считать</label>
@@ -4308,7 +4251,7 @@ sheetBody.addEventListener("click", (e) => {
     return wkChange(`/api/workouts/${wk.id}/exercises/${menuWe.id}`, "DELETE")
       .then((ok) => { if (ok) { closeSheet(); renderWorkout(); } });
   }
-  if (t.closest("[data-we-history]") && menuWe) return openExerciseHistory(menuWe.exercise.id, menuWe.exercise.name, menuWe.exercise.measure);
+  if (t.closest("[data-we-history]") && menuWe) return openExerciseCard(menuWe.exercise.id, menuWe.exercise.name, menuWe.exercise.measure);
   if (t.closest("[data-wk-review]") && summaryShown) return openCoachWith(reviewText(summaryShown), true, "analysis");
   if (t.closest("[data-log-review]") && logShown) return openCoachWith(reviewText(logShown), true, "analysis");
   if (t.closest("[data-meas-save]")) return saveMeasures(t.closest("button"));

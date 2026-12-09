@@ -128,12 +128,7 @@ def _meal(m: Meal, tz: str, with_date: bool = False) -> dict:
 
 
 def _workouts(db: Session, user: User, first: date, last: date, limit: int) -> list[Workout]:
-    return list(db.scalars(
-        select(Workout).where(Workout.user_id == user.id, Workout.day >= first, Workout.day <= last,
-                              Workout.in_progress.is_(False))
-        .options(selectinload(Workout.exercises).selectinload(WorkoutExercise.sets),
-                 selectinload(Workout.exercises).selectinload(WorkoutExercise.exercise))
-        .order_by(Workout.day.desc(), Workout.id.desc()).limit(limit)))
+    return training.finished_workouts(db, user.id, limit, first=first, last=last)
 
 
 def _workout(w: Workout) -> dict:

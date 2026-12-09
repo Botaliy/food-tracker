@@ -14,21 +14,22 @@ function gymTabbar(on = true) {
   return GYM_TABS.map(([id, icon, label]) => `<button data-gtab="${id}" class="${on && state.gymTab === id ? "on" : ""}"${on && state.gymTab === id ? ' aria-current="page"' : ""}>${ICONS[icon]}<span>${label}</span></button>`).join("");
 }
 
-// The header of every sub-tab: the way back to the diary, the profile, the sub-tab's name.
-function gymTop(title, subtitle = "") {
+// The mode's header: a pill back (to the diary, «Тренировки» or a level up), the profile, the title.
+// back: [attribute, label, aria-label?]; buttons: extra ones before the profile (the coach's).
+function gymHead(title, subtitle, [attr, label, aria], buttons = "") {
   return `<header class="top gym-head">
-    <div class="gym-head-row"><button class="gym-exit" data-gym-exit aria-label="Выйти из тренировок в КБЖУ">${ICONS.left}<span>КБЖУ</span></button>${profileButton()}</div>
+    <div class="gym-head-row"><button class="gym-exit" ${attr}${aria ? ` aria-label="${esc(aria)}"` : ""}>${ICONS.left}<span>${esc(label)}</span></button>${buttons ? `<span class="row tight">${buttons}${profileButton()}</span>` : profileButton()}</div>
     <h1>${esc(title)}</h1>${subtitle ? `<div class="muted small">${esc(subtitle)}</div>` : ""}
   </header>`;
 }
 
-// The coach opened from the mode: the same header, the way back to «Тренировки» in place of the exit.
+// A sub-tab's header: the way back to the diary.
+const gymTop = (title, subtitle = "") => gymHead(title, subtitle, ["data-gym-exit", "КБЖУ", "Выйти из тренировок в КБЖУ"]);
+
+// The coach opened from the mode: the way back to «Тренировки» (or the workout) in place of the exit.
 function gymCoachTop(subtitle, buttons = "") {
-  return `<header class="top gym-head">
-    <div class="gym-head-row"><button class="gym-exit" data-gym-back aria-label="${state.coachBack === "workout" ? "Назад к тренировке" : "Назад в тренировки"}">${ICONS.left}<span>${state.coachBack === "workout" ? "К тренировке" : "Тренировки"}</span></button>
-      <span class="row tight">${buttons}${profileButton()}</span></div>
-    <h1>Коуч</h1>${subtitle ? `<div class="muted small">${esc(subtitle)}</div>` : ""}
-  </header>`;
+  const toWorkout = state.coachBack === "workout";
+  return gymHead("Коуч", subtitle, ["data-gym-back", toWorkout ? "К тренировке" : "Тренировки", toWorkout ? "Назад к тренировке" : "Назад в тренировки"], buttons);
 }
 
 // A program exercise read like a workout one, with today's suggested weight as the target.
@@ -64,9 +65,10 @@ function gymProgNew() {
     <button class="primary block" data-wk-prog-new>Составить с коучем</button></div>`;
 }
 
-function gymFailed(r) {
-  return `<p class="muted small wk-fail">${esc(r.reason.status === 0 ? "Нет сети — этот блок появится, когда будет связь" : r.reason.message)}</p>`;
-}
+// What failed to load, in its place: «Нет сети — <what> появится…» or the server's message.
+const gymFail = (err, what) => (err.status === 0 ? `Нет сети — ${what} появится, когда будет связь` : err.message);
+const gymFailP = (err, what) => `<p class="muted small wk-fail">${esc(gymFail(err, what))}</p>`;
+const gymFailed = (r) => gymFailP(r.reason, "этот блок");
 
 function gymRecent(list) {
   return list.map((x) => `<div class="recent">
@@ -218,7 +220,7 @@ function renderTraining() {
     const ex = state.gymEx;
     body = `${gymTop("Упражнения", "история и прогресс по каждому")}
       <span class="search-field">${ICONS.search}<input id="gex-q" type="search" value="${esc(ex.q)}" placeholder="Найти упражнение" aria-label="Найти упражнение" autocomplete="off" enterkeyhint="search"></span>
-      <div class="gym-chips">${[["", "Все"], ...MUSCLES.map((m) => [m, m])].map(([v, l]) => `<button class="chip-btn ${ex.muscle === v ? "on" : ""}" data-gmuscle="${esc(v)}">${esc(l)}</button>`).join("")}</div>
+      ${muscleChips("data-gmuscle", ex.muscle)}
       <div id="gex-list">${gymExHtml()}</div>`;
   } else if (tab === "stats") {
     const measHas = meas.status === "fulfilled" && meas.value?.kinds?.some((k) => k.last);
@@ -228,7 +230,7 @@ function renderTraining() {
       ${empty ? `<div class="empty"><div class="empty-ico">${ICONS.chart}</div><b>Пока пусто</b>
         <p>Заверши первую тренировку — здесь появятся тренировки по неделям и рост в упражнениях.</p></div>` : ""}
       ${stats ? (stats.totals.workouts ? gstHtml(stats) : "") : st ? `<h3 class="sub">Тренировки</h3>${gymFailed(st)}` : ""}
-      ${sum.status === "rejected" ? `<h3 class="sub">Рост в упражнениях</h3>${gymFailed(sum)}` : stats ? gstGrowth(state.training) : trainingCard(state.training)}
+      ${sum.status === "rejected" ? `<h3 class="sub">Рост в упражнениях</h3>${gymFailed(sum)}` : gstGrowth(state.training)}
       ${meas.status === "rejected" ? `<h3 class="sub">Замеры</h3>${gymFailed(meas)}` : measuresCard(state.measures)}
       ${last.status === "rejected" ? `<h3 class="sub">Последние тренировки</h3>${gymFailed(last)}`
         : list.length ? `<h3 class="sub">Последние тренировки</h3>${gymRecent(list)}` : ""}
@@ -459,7 +461,7 @@ function gymExLoad(q) {
       if (state.gymEx.q !== q) return;
       if (err.status === 401) return renderAuth();
       if (err.status === 0 && !q && state.gymEx.list) return; // the full list on screen stays; the banner says there is no network
-      state.gymEx.error = err.status === 0 ? "Нет сети — список откроется, когда появится связь" : err.message;
+      state.gymEx.error = gymFail(err, "список");
       return gymExPaint();
     }
     if (state.gymEx.q !== q) return;
@@ -473,6 +475,10 @@ function gymExPaint() {
   const box = $("#gex-list");
   if (box && state.view === "training" && state.gymTab === "exercises") box.innerHTML = gymExHtml();
 }
+
+// «Все» and a chip per muscle group; attr carries the group ("" for all).
+const muscleChips = (attr, on) => `<div class="gym-chips">${[["", "Все"], ...MUSCLES.map((m) => [m, m])]
+  .map(([v, l]) => `<button class="chip-btn ${on === v ? "on" : ""}" ${attr}="${esc(v)}">${esc(l)}</button>`).join("")}</div>`;
 
 function gymExHtml() {
   return gymExListHtml(state.gymEx, "data-gex", ICONS.right);
@@ -506,7 +512,7 @@ function openExerciseCard(id, name, measure) {
     <button class="block with-ico exc-coach" data-exc-coach="${esc(name)}">${ICONS.chat}<span>Обсудить с коучем</span></button>`);
   const paint = (sel, html) => { const box = $(sel); if (box && seq === excSeq) box.innerHTML = html; };
   const auth = () => { if (seq === excSeq) closeSheet(); renderAuth(); };
-  const fail = (err, what) => `<p class="muted small wk-fail">${esc(err.status === 0 ? `Нет сети — ${what} появится, когда будет связь` : err.message)}</p>`;
+  const fail = gymFailP;
   const card = (c, stale) => {
     paint("#exc-meta", esc([c.muscle, c.equipment, c.own && "моё"].filter(Boolean).join(" · ")));
     paint("#exc-main", (stale ? '<p class="muted small exc-none">Нет сети — карточка с прошлого раза, рекорды могли измениться</p>' : "")
@@ -586,14 +592,7 @@ const GED_DEFAULTS = {
   time: { sets: 3, seconds: 45, rest_s: 60 },
   distance: { sets: 1, seconds: 1800, rest_s: 60 },
 };
-const gymFail = (err, what) => (err.status === 0 ? `Нет сети — ${what} появится, когда будет связь` : err.message);
-
-function gymSubTop(title, back, attr) {
-  return `<header class="top gym-head">
-    <div class="gym-head-row"><button class="gym-exit" ${attr}>${ICONS.left}<span>${esc(back)}</span></button>${profileButton()}</div>
-    <h1>${esc(title)}</h1>
-  </header>`;
-}
+const gymSubTop = (title, back, attr) => gymHead(title, "", [attr, back]);
 
 function gymProgramsHtml() {
   const pg = state.gymPg;
@@ -1012,7 +1011,7 @@ function gymPickOpen(day) {
   gymPick = { day, q: "", muscle: "", list: null, error: "" };
   openSheet(`<div class="row between"><h2>Добавить упражнение</h2><button class="ghost" data-close aria-label="Закрыть">${ICONS.close}</button></div>
     <span class="search-field">${ICONS.search}<input id="gpk-q" type="search" placeholder="Найти упражнение" aria-label="Найти упражнение" autocomplete="off" enterkeyhint="search"></span>
-    <div class="gym-chips">${[["", "Все"], ...MUSCLES.map((m) => [m, m])].map(([v, l]) => `<button class="chip-btn ${v ? "" : "on"}" data-gpk-muscle="${esc(v)}">${esc(l)}</button>`).join("")}</div>
+    ${muscleChips("data-gpk-muscle", "")}
     <div id="gpk-list">${gymPickHtml()}</div>`);
   gymPickLoad("");
 }
@@ -1034,13 +1033,15 @@ function gymPickLoad(q) {
   }, q ? 250 : 0);
 }
 
-// The list, and under it «Создать …» when no exercise is called what is typed.
-function gymPickHtml() {
-  const key = gymPick.q.toLowerCase();
-  const own = gymPick.list && key && !gymPick.list.some((e) => e.name.toLowerCase() === key);
-  return gymExListHtml(gymPick, "data-gpk", ICONS.plus)
-    + (own ? `<button class="ghost-line block with-ico ex-new-btn" data-gpk-new>${ICONS.plus}<span>Создать «${esc(gymPick.q)}»</span></button>` : "");
+// «Создать «…»» under a list, when no exercise in it is called what is typed.
+function exNewButton({ q, list }, attr) {
+  const key = q.trim().toLowerCase();
+  if (!list || !key || list.some((e) => e.name.toLowerCase() === key)) return "";
+  return `<button class="ghost-line block with-ico ex-new-btn" ${attr}>${ICONS.plus}<span>Создать «${esc(q.trim())}»</span></button>`;
 }
+
+// The list, and under it «Создать …».
+const gymPickHtml = () => gymExListHtml(gymPick, "data-gpk", ICONS.plus) + exNewButton(gymPick, "data-gpk-new");
 
 function gymPickPaint() {
   const box = document.getElementById("gpk-list");
