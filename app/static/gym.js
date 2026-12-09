@@ -78,41 +78,129 @@ function gymRecent(list) {
 
 // ---- loading ----
 
-// tab: the sub-tab to land on when coming from outside (the coach opened from the mode goes back to where it was).
-async function loadTraining(tab = "today") {
-  // Coming into the mode from elsewhere starts on «Сегодня»; a refresh, the workout or the profile keep the sub-tab.
-  const outside = !["training", "workout", "profile"].includes(state.view);
-  if (outside) {
-    state.gymTab = GYM_TABS.some(([id]) => id === tab) ? tab : "today";
-    state.gymEx = null;
-    state.gymPg = null;
-  }
-  state.gymTab ||= "today";
-  // «Программы» keeps its level (a program, the editor) and fetches its data again.
-  state.gymPg = { level: state.gymPg?.level || "list", id: state.gymPg?.id ?? null, list: null, listError: "", prog: null, progError: "" };
-  // The exercise list is fetched again when its sub-tab is shown: «Недавние» change after a workout.
-  state.gymEx = { q: state.gymEx?.q || "", muscle: state.gymEx?.muscle || "", list: null, error: "" };
-  showTabs("training");
-  if (gymEdShown()) tabbar.hidden = true; // the editor has none
-  showSkeleton("training");
-  state.view = "training";
-  if (location.hash !== "#training" || (outside && history.state?.gymDepth)) history.replaceState(null, "", "#training");
-  // Each block lives through its own request failing.
-  const [cur, prog, last, sum, meas, st] = await Promise.allSettled([api("/api/workouts/current"), api("/api/program"),
-    api("/api/workouts/last?limit=10"), api("/api/training/summary"), api("/api/measurements"), api("/api/training/stats")]);
-  if ([cur, prog, last, sum, meas, st].some((r) => r.status === "rejected" && r.reason.status === 401)) return renderAuth();
-  if (state.view !== "training") return;
-  if (cur.status === "fulfilled") {
+// The last answer of /api/training/overview: the screen is drawn from it at once, and the fresh one
+// repaints it quietly. Kept on this device too (per user), so the first entry after a restart is instant.
+let gymOverview = null; // { user, data, json }
+let gymListsUser = null; // whose lists state.gymPg, state.gymEx and gymProgSeen hold
+let gymLoadSeq = 0; // the newest loadTraining: an older answer that comes later is dropped
+const GYM_BLOCKS = [["cur", "current"], ["prog", "program"], ["last", "last"], ["sum", "summary"], ["meas", "measurements"], ["st", "stats"]];
+
+function gymOverviewSeen() {
+  const user = state.me?.username || "";
+  if (gymOverview?.user === user) return gymOverview;
+  const data = readStored("gym-overview", null);
+  return data ? (gymOverview = { user, data, json: JSON.stringify(data) }) : null;
+}
+
+// The overview's blocks as Promise.allSettled answers, the shape renderTraining reads.
+// local: the workout going on is the one on this device (an old answer may name one finished since).
+function gymBlocks(data, local = false) {
+  const r = Object.fromEntries(GYM_BLOCKS.map(([k, name]) => {
+    const b = data[name];
+    return [k, b && "value" in b ? { status: "fulfilled", value: b.value } : { status: "rejected", reason: new ApiError(b?.status ?? 500, b?.error || "Не удалось загрузить") }];
+  }));
+  if (local) r.cur = { status: "local" };
+  return r;
+}
+
+// One request failed whole (no network, the server down): every block says so.
+function gymBlocksFailed(err) {
+  return Object.fromEntries(GYM_BLOCKS.map(([k]) => [k, { status: "rejected", reason: err }]));
+}
+
+function gymApply(r, fresh) {
+  const { cur, prog, sum, meas, st } = r;
+  if (fresh && cur.status === "fulfilled") {
     if (cur.value) wkAdopt(cur.value);
     else if (wkLoad()?.in_progress) wkDrop(); // finished or deleted elsewhere
   }
-  wkProg = prog.status === "fulfilled" && prog.value ? { program: prog.value, day: prog.value.next_day_id } : null;
+  // The day picked on the program card stays through a refresh while the program has it.
+  const p = prog.status === "fulfilled" ? prog.value : null;
+  const keep = p && wkProg?.program.id === p.id && p.days.some((d) => d.id === wkProg.day);
+  wkProg = p ? { program: p, day: keep ? wkProg.day : p.next_day_id } : null;
+  if (p && fresh) gymProgSeen.set(p.id, p); // the same answer as /api/programs/{id}: the active one opens at once
   state.training = sum.status === "fulfilled" ? sum.value : null;
   if (meas.status === "fulfilled") state.measures = meas.value;
   state.gymStats = st.status === "fulfilled" ? st.value : null;
-  state.trainingTab = { cur, prog, last, sum, meas, st };
-  if (gymEdShown()) return; // a refresh under the editor: what is typed stays
-  renderTraining();
+  state.trainingTab = r;
+}
+
+// tab: the sub-tab to land on when coming from outside (the coach opened from the mode goes back to where it was).
+async function loadTraining(tab = "today") {
+  const seq = ++gymLoadSeq;
+  // Another user signed in on this device: nothing of the previous one's is shown, even for a moment.
+  const user = state.me?.username || "";
+  if (gymListsUser !== user) {
+    gymListsUser = user;
+    gymProgSeen.clear();
+    state.gymPg = state.gymEx = null;
+  }
+  // Coming into the mode from elsewhere starts on «Сегодня»; a refresh, the workout or the profile keep the sub-tab.
+  const outside = !["training", "workout", "profile"].includes(state.view);
+  const pg = outside ? null : state.gymPg, ex = state.gymEx;
+  if (outside) state.gymTab = GYM_TABS.some(([id]) => id === tab) ? tab : "today";
+  state.gymTab ||= "today";
+  // «Программы» keeps its level (a program, the editor); its list and program stay on screen while
+  // they are fetched again (stale).
+  state.gymPg = { level: pg?.level || "list", id: pg?.id ?? null, list: state.gymPg?.list ?? null, listStale: true, listError: "",
+    prog: pg?.prog ?? null, progStale: true, progError: "" };
+  // The exercise list too, fetched again when its sub-tab is shown: «Недавние» change after a workout.
+  // From outside the search starts empty, and the list kept is only the one for no search.
+  const q = outside ? "" : ex?.q || "";
+  state.gymEx = { q, muscle: outside ? "" : ex?.muscle || "", list: ex?.q === q ? ex.list : null, stale: true, error: "" };
+  showTabs("training");
+  if (gymEdShown()) tabbar.hidden = true; // the editor has none
+  const seen = gymOverviewSeen();
+  if (!seen) showSkeleton("training");
+  state.view = "training";
+  if (location.hash !== "#training" || (outside && history.state?.gymDepth)) history.replaceState(null, "", "#training");
+  if (seen) {
+    gymApply(gymBlocks(seen.data, true), false);
+    if (!gymEdShown()) renderTraining(); // a refresh under the editor: what is typed stays
+  }
+  let r, json = null;
+  try {
+    const data = await api("/api/training/overview");
+    json = JSON.stringify(data);
+    r = gymBlocks(data);
+    if (seq === gymLoadSeq) {
+      gymOverview = { user: state.me?.username || "", data, json };
+      store("gym-overview", data);
+    }
+  } catch (err) {
+    if (err.status === 401) return renderAuth();
+    if (seen) return; // the last answer stays on screen; the banner says there is no network
+    r = gymBlocksFailed(err);
+  }
+  if (seq !== gymLoadSeq || state.view !== "training") return;
+  gymApply(r, true);
+  // Repainted only when the answer differs from the one drawn (the workout's banner was the local one
+  // already), and not under the editor, where what is typed stays. «Программы» and «Упражнения» show
+  // none of it: their lists come by their own requests.
+  if (!gymEdShown() && (!seen || (json !== seen.json && ["today", "stats"].includes(state.gymTab)))) renderTraining();
+  gymPrefetch();
+}
+
+// The lists of «Программы» and «Упражнения» fetched once in the background, so their first opening
+// has them already. Not again: a sub-tab shown refreshes its own list (stale).
+function gymPrefetch() {
+  const pg = state.gymPg, ex = state.gymEx;
+  if (!pg.list && !pg.listBusy && !pg.listError) {
+    pg.listBusy = true;
+    api("/api/programs").then((list) => { if (!pg.list) Object.assign(pg, { list, listStale: false }); }, () => {})
+      .finally(() => {
+        pg.listBusy = false;
+        if (state.gymPg !== pg || state.view !== "training" || state.gymTab !== "programs" || pg.level !== "list" || gymEdShown()) return;
+        if (pg.list) renderTraining(); else gymPgFetch(); // opened meanwhile: shown now, or asked again for its error
+      });
+  }
+  if (!ex.list && !ex.q) {
+    api("/api/exercises?q=").then((list) => {
+      if (state.gymEx !== ex || ex.q || ex.list) return;
+      Object.assign(ex, { list, stale: false });
+      gymExPaint();
+    }, () => {});
+  }
 }
 
 function renderTraining() {
@@ -168,7 +256,10 @@ function renderTraining() {
   if (tab === "programs" && state.gymPg.level === "edit" && gymEd) tabbar.hidden = true;
   gymEdTyping();
   showPickedDay();
-  if (tab === "exercises" && !state.gymEx.list && !state.gymEx.error) gymExLoad(state.gymEx.q);
+  if (tab === "exercises" && (!state.gymEx.list || state.gymEx.stale) && !state.gymEx.error) {
+    state.gymEx.stale = false;
+    gymExLoad(state.gymEx.q);
+  }
   if (tab === "programs") gymPgFetch();
 }
 
@@ -351,7 +442,8 @@ function gymSwitch(tab) {
   Object.assign(state.gymPg, { level: "list", id: null });
   state.gymTab = tab;
   if (tab === "exercises" && state.gymEx?.error) state.gymEx.error = ""; // try the list again
-  if (tab === "programs") Object.assign(state.gymPg, { list: null, listError: "" });
+  if (tab === "programs") Object.assign(state.gymPg, { listStale: true, listError: "" });
+  if (tab === "exercises") state.gymEx.stale = true;
   renderTraining();
   window.scrollTo(0, 0);
   if (depth) history.go(-depth);
@@ -366,12 +458,14 @@ function gymExLoad(q) {
     try { found = await api(`/api/exercises?q=${encodeURIComponent(q)}`); } catch (err) {
       if (state.gymEx.q !== q) return;
       if (err.status === 401) return renderAuth();
+      if (err.status === 0 && !q && state.gymEx.list) return; // the full list on screen stays; the banner says there is no network
       state.gymEx.error = err.status === 0 ? "Нет сети — список откроется, когда появится связь" : err.message;
       return gymExPaint();
     }
     if (state.gymEx.q !== q) return;
+    const same = !state.gymEx.error && JSON.stringify(found) === JSON.stringify(state.gymEx.list);
     Object.assign(state.gymEx, { list: found, error: "" });
-    gymExPaint();
+    if (!same) gymExPaint(); // the list on screen was the stale one: repainted only when it changed
   }, q ? 250 : 0);
 }
 
@@ -551,20 +645,39 @@ function gymPgProgHtml() {
     </div>`;
 }
 
-// The data of the level shown, fetched once per level; an answer for a level since left is dropped.
+// The data of the level shown, fetched once per level (again when stale: the one on screen stays meanwhile,
+// and is repainted only when the answer differs); an answer for a level since left is dropped.
+const gymProgSeen = new Map(); // program id → the last answer, shown at once when the program is opened again
 function gymPgFetch() {
   const pg = state.gymPg;
   const paint = () => { if (!pg.auth && state.gymPg === pg && state.view === "training" && state.gymTab === "programs" && !gymEdShown()) renderTraining(); };
   const failed = (err, key, what) => { if (err.status === 401) { pg.auth = true; return renderAuth(); } pg[key] = err.status === 404 ? "Программа не найдена" : gymFail(err, what); };
-  if (pg.level === "list" && !pg.list && !pg.listError && !pg.listBusy) {
-    pg.listBusy = true;
-    api("/api/programs").then((list) => (pg.list = list), (err) => failed(err, "listError", "список"))
-      .finally(() => { pg.listBusy = false; if (pg.level === "list") paint(); });
+  // A stale copy that cannot be refreshed stays as it is, without an error over it.
+  const stale = (err, key, what, had) => (had && err.status === 0 ? undefined : failed(err, key, what));
+  if (pg.level === "list" && (!pg.list || pg.listStale) && !pg.listError && !pg.listBusy) {
+    const had = pg.list, before = JSON.stringify(had);
+    Object.assign(pg, { listBusy: true, listStale: false });
+    let changed = true;
+    api("/api/programs").then((list) => { changed = JSON.stringify(list) !== before; pg.list = list; }, (err) => {
+      changed = !(had && err.status === 0);
+      if (!had || err.status !== 0) pg.list = null;
+      stale(err, "listError", "список", had);
+    }).finally(() => { pg.listBusy = false; if (pg.level === "list" && changed) paint(); });
   }
-  if (pg.level === "prog" && pg.id && pg.prog?.id !== pg.id && !pg.progError && pg.progBusy !== pg.id) {
-    const id = (pg.progBusy = pg.id);
-    api(`/api/programs/${id}`).then((p) => { if (pg.id === id) pg.prog = p; }, (err) => { if (pg.id === id) failed(err, "progError", "программа"); })
-      .finally(() => { pg.progBusy = null; if (pg.level === "prog" && pg.id === id) paint(); });
+  if (pg.level === "prog" && pg.id && (pg.prog?.id !== pg.id || pg.progStale) && !pg.progError && pg.progBusy !== pg.id) {
+    const id = (pg.progBusy = pg.id), had = pg.prog?.id === id ? pg.prog : null, before = JSON.stringify(had);
+    pg.progStale = false;
+    let changed = true;
+    api(`/api/programs/${id}`).then((p) => {
+      gymProgSeen.set(id, p);
+      if (pg.id !== id) return;
+      changed = JSON.stringify(p) !== before;
+      pg.prog = p;
+    }, (err) => {
+      if (pg.id !== id) return;
+      changed = !(had && err.status === 0);
+      if (err.status !== 0 || !had) { pg.prog = null; stale(err, "progError", "программа", null); }
+    }).finally(() => { pg.progBusy = null; if (pg.level === "prog" && pg.id === id && changed) paint(); });
   }
 }
 
@@ -579,7 +692,7 @@ function gymPgFromHistory() {
 
 function gymPgShow(level, id = null) {
   const pg = state.gymPg;
-  if (level === "prog" && pg.id !== id) Object.assign(pg, { prog: null, progError: "" });
+  if (level === "prog" && pg.id !== id) Object.assign(pg, { prog: gymProgSeen.get(id) || null, progStale: true, progError: "" });
   if (level === "list") pg.listError = "";
   Object.assign(pg, { level, id });
   state.gymTab = "programs";
@@ -590,7 +703,7 @@ function gymPgShow(level, id = null) {
 function gymPgPush(level, id) {
   const depth = (history.state?.gymDepth || 0) + 1;
   history.pushState(level === "edit" ? { gymEdit: id ?? "new", gymDepth: depth } : { gymProg: id, gymDepth: depth }, "", "#training");
-  if (level === "prog") Object.assign(state.gymPg, { prog: null, progError: "" }); // opened anew: fresh data
+  if (level === "prog") Object.assign(state.gymPg, { progStale: true, progError: "" }); // opened anew: fresh data (the last copy shown meanwhile)
   gymPgShow(level, id);
 }
 
@@ -617,7 +730,11 @@ function gymPgNewSheet() {
 function gymPgReload(p) {
   if (state.view !== "training") return;
   loadTraining();
-  if (p) Object.assign(state.gymPg, { prog: p, id: p.id });
+  if (!p) return;
+  gymProgSeen.set(p.id, p);
+  Object.assign(state.gymPg, { prog: p, id: p.id, progStale: false });
+  // loadTraining drew the screen from what it had: the program as the server answered, at once.
+  if (state.gymTab === "programs" && state.gymPg.level === "prog" && !gymEdShown()) renderTraining();
 }
 
 async function gymPgActivate(btn) {

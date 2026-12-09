@@ -5,6 +5,7 @@ closed by /finish. Sets are keyed by the client (client_key), so PUT is a safe r
 app's offline queue: a workout already started can be logged without a connection.
 """
 
+import logging
 from datetime import UTC, date, datetime, timedelta
 from typing import Literal
 
@@ -23,6 +24,7 @@ from app.models import Exercise, Measurement, Program, ProgramDay, User, Workout
 from app.routers.api import _utc_iso, _workout_dict
 
 router = APIRouter(prefix="/api")
+logger = logging.getLogger(__name__)
 
 MAX_EXERCISES = 30
 MAX_MINUTES = 1440
@@ -405,6 +407,36 @@ def last_workouts(limit: int = Query(5, ge=1, le=20), user: User = Depends(auth.
     return [{"id": w.id, "day": w.day.isoformat(), "kind": w.kind, "minutes": w.minutes,
              "sets_count": sum(len(e.sets) for e in w.exercises),
              "exercises": [e.exercise.name for e in w.exercises]} for w in rows]
+
+
+# The six requests «Тренировки» opened with, in one: one round trip over a phone's network instead
+# of six. Each block keeps its own failure ({"error": ...}), as it did as its own request; the old
+# endpoints stay for an app still on the old script.
+OVERVIEW_LAST = 10
+
+
+@router.get("/training/overview")
+def training_overview(user: User = Depends(auth.current_user), db: Session = Depends(get_db)):
+    blocks = {
+        "current": lambda: current_workout(user, db),
+        "program": lambda: get_program(user, db),
+        "last": lambda: last_workouts(OVERVIEW_LAST, user, db),
+        "summary": lambda: tr.training_summary(db, user),
+        "measurements": lambda: tr.measurements_dict(db, user.id),
+        "stats": lambda: tr.stats(db, user),
+    }
+    out = {}
+    for name, block in blocks.items():
+        try:
+            out[name] = {"value": block()}
+        except HTTPException as exc:
+            db.rollback()
+            out[name] = {"error": exc.detail, "status": exc.status_code}
+        except Exception:
+            logger.exception("Training overview: %s failed", name)
+            db.rollback()
+            out[name] = {"error": "Не удалось загрузить", "status": 500}
+    return out
 
 
 @router.get("/workouts/{workout_id}")

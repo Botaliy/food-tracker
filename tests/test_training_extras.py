@@ -711,3 +711,31 @@ def test_recent_workouts_leave_out_kcal_and_hr_when_unknown(client, db, admin):
     assert "kcal" not in recent and "avg_hr" not in recent
     assert recent["exercises"] == [{"name": BENCH, "sets": "60×10"}]
     assert db.query(WorkoutSet).count() == 1
+
+
+# ---------- the overview «Тренировки» opens with ----------
+
+def test_overview_is_the_six_answers_in_one(client, db):
+    done_workout(client, db)
+    w = start(client, BENCH)
+    o = client.get("/api/training/overview").json()
+    assert o["current"]["value"]["id"] == w["id"]
+    assert o["program"] == {"value": client.get("/api/program").json()}
+    assert o["last"] == {"value": client.get("/api/workouts/last?limit=10").json()}
+    assert o["summary"] == {"value": client.get("/api/training/summary").json()}
+    assert o["measurements"] == {"value": client.get("/api/measurements").json()}
+    assert o["stats"] == {"value": client.get("/api/training/stats").json()}
+
+
+def test_overview_block_failing_leaves_the_others(client, monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("no")
+    monkeypatch.setattr(tr, "stats", boom)
+    o = client.get("/api/training/overview").json()
+    assert o["stats"] == {"error": "Не удалось загрузить", "status": 500}
+    assert o["current"] == {"value": None}
+    assert "value" in o["summary"]
+
+
+def test_overview_needs_a_user():
+    assert TestClient(app).get("/api/training/overview").status_code == 401
