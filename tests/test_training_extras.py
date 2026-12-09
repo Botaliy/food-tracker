@@ -737,5 +737,17 @@ def test_overview_block_failing_leaves_the_others(client, monkeypatch):
     assert "value" in o["summary"]
 
 
+def test_overview_middle_block_failing_leaves_the_later_ones(client, monkeypatch):
+    # The failed block rolls the session back: the blocks after it still read the database.
+    def boom(*a, **k):
+        raise RuntimeError("no")
+    monkeypatch.setattr(tr, "training_summary", boom)
+    o = client.get("/api/training/overview").json()
+    assert o["summary"] == {"error": "Не удалось загрузить", "status": 500}
+    assert "value" in o["last"]
+    assert "value" in o["measurements"]
+    assert "value" in o["stats"]
+
+
 def test_overview_needs_a_user():
     assert TestClient(app).get("/api/training/overview").status_code == 401

@@ -6,7 +6,7 @@
 const GYM_TABS = [["today", "calendar", "Сегодня"], ["programs", "list", "Программы"], ["exercises", "dumbbell", "Упражнения"], ["stats", "chart", "Статистика"]];
 
 // The program made with the coach: its days, the one picked to start (the next one by default).
-let wkProg = null; // { program, day }
+let wkProg = null; // { program, day, picked }: picked — the day chosen on the card, not the program's next
 let gymExTimer = null;
 
 // on: false under the coach opened from the mode, where none of the tabs is the current one.
@@ -87,6 +87,17 @@ let gymListsUser = null; // whose lists state.gymPg, state.gymEx and gymProgSeen
 let gymLoadSeq = 0; // the newest loadTraining: an older answer that comes later is dropped
 const GYM_BLOCKS = [["cur", "current"], ["prog", "program"], ["last", "last"], ["sum", "summary"], ["meas", "measurements"], ["st", "stats"]];
 
+// A write that does not reload the mode changes the kept answer too, so the next entry does not draw
+// the old value for a moment. Without a block's name the whole answer is dropped.
+function gymOverviewPatch(name, value) {
+  const seen = gymOverviewSeen();
+  if (!seen) return;
+  if (!name) { gymOverview = null; try { localStorage.removeItem(userKey("gym-overview")); } catch { /* ignore */ } return; }
+  seen.data[name] = { value };
+  seen.json = JSON.stringify(seen.data);
+  store("gym-overview", seen.data);
+}
+
 function gymOverviewSeen() {
   const user = state.me?.username || "";
   if (gymOverview?.user === user) return gymOverview;
@@ -116,10 +127,12 @@ function gymApply(r, fresh) {
     if (cur.value) wkAdopt(cur.value);
     else if (wkLoad()?.in_progress) wkDrop(); // finished or deleted elsewhere
   }
-  // The day picked on the program card stays through a refresh while the program has it.
+  // A day picked on the program card stays through a refresh while the program has it and its next day
+  // is the same; a workout done since moves the card on to the new next day.
   const p = prog.status === "fulfilled" ? prog.value : null;
-  const keep = p && wkProg?.program.id === p.id && p.days.some((d) => d.id === wkProg.day);
-  wkProg = p ? { program: p, day: keep ? wkProg.day : p.next_day_id } : null;
+  const keep = p && wkProg?.picked && wkProg.program.id === p.id && wkProg.program.next_day_id === p.next_day_id
+    && p.days.some((d) => d.id === wkProg.day);
+  wkProg = p ? { program: p, day: keep ? wkProg.day : p.next_day_id, picked: !!keep } : null;
   if (p && fresh) gymProgSeen.set(p.id, p); // the same answer as /api/programs/{id}: the active one opens at once
   state.training = sum.status === "fulfilled" ? sum.value : null;
   if (meas.status === "fulfilled") state.measures = meas.value;
@@ -165,21 +178,27 @@ async function loadTraining(tab = "today") {
     const data = await api("/api/training/overview");
     json = JSON.stringify(data);
     r = gymBlocks(data);
+    if ((state.me?.username || "") !== user) return; // signed out meanwhile: not kept for the next one
     if (seq === gymLoadSeq) {
-      gymOverview = { user: state.me?.username || "", data, json };
+      gymOverview = { user, data, json };
       store("gym-overview", data);
     }
   } catch (err) {
     if (err.status === 401) return renderAuth();
-    if (seen) return; // the last answer stays on screen; the banner says there is no network
+    if (seen) { // the last answer stays on screen; for no network the banner says so
+      if (err.status && seq === gymLoadSeq && state.view === "training") toast(err.message);
+      return;
+    }
     r = gymBlocksFailed(err);
   }
   if (seq !== gymLoadSeq || state.view !== "training") return;
+  const hadWk = !!currentWorkoutInfo(); // the banner drawn
   gymApply(r, true);
-  // Repainted only when the answer differs from the one drawn (the workout's banner was the local one
-  // already), and not under the editor, where what is typed stays. «Программы» and «Упражнения» show
-  // none of it: their lists come by their own requests.
-  if (!gymEdShown() && (!seen || (json !== seen.json && ["today", "stats"].includes(state.gymTab)))) renderTraining();
+  // Repainted only when the answer differs from the one drawn, or the workout's banner (the local one)
+  // went or came with it; and not under the editor, where what is typed stays. «Программы» and
+  // «Упражнения» show none of it: their lists come by their own requests.
+  const wkChanged = r.cur.status === "fulfilled" && hadWk !== !!currentWorkoutInfo();
+  if (!gymEdShown() && (!seen || ((json !== seen.json || wkChanged) && ["today", "stats"].includes(state.gymTab)))) renderTraining();
   gymPrefetch();
 }
 
@@ -638,7 +657,7 @@ function gymPgProgHtml() {
     </div>`).join("")}
     <div class="gpl-actions">
       ${p.active ? "" : '<button class="primary block" data-gpl-activate>Сделать активной</button>'}
-      <button class="block with-ico" data-gpl-edit>${ICONS.pencil}<span>Изменить</span></button>
+      <button class="block with-ico" data-gpl-edit ${state.gymPg.progBusy === p.id ? "disabled" : ""}>${ICONS.pencil}<span>Изменить</span></button>
       ${p.active ? `<button class="block with-ico" data-wk-prog-edit>${ICONS.chat}<span>Изменить с коучем</span></button>` : ""}
       <button class="link gpl-delete" data-gpl-delete>Удалить программу</button>
     </div>`;
@@ -676,7 +695,12 @@ function gymPgFetch() {
       if (pg.id !== id) return;
       changed = !(had && err.status === 0);
       if (err.status !== 0 || !had) { pg.prog = null; stale(err, "progError", "программа", null); }
-    }).finally(() => { pg.progBusy = null; if (pg.level === "prog" && pg.id === id && changed) paint(); });
+    }).finally(() => {
+      pg.progBusy = null;
+      if (pg.level !== "prog" || pg.id !== id) return;
+      // «Изменить» waits for the fresh copy: the editor opened on an older one would save it back.
+      if (changed) paint(); else $("[data-gpl-edit]")?.removeAttribute("disabled");
+    });
   }
 }
 
@@ -1159,6 +1183,7 @@ document.getElementById("app").addEventListener("click", (e) => {
   if (pday && wkProg) {
     const left = $(".wk-days")?.scrollLeft || 0; // the row stays where it was scrolled
     wkProg.day = Number(pday.dataset.wkDay);
+    wkProg.picked = true;
     $("#wk-prog").innerHTML = programCard();
     $(".wk-days").scrollLeft = left;
     return;

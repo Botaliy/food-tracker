@@ -249,6 +249,7 @@ function inviteFromUrl() {
 
 function renderAuth(error = "") {
   const invite = inviteFromUrl();
+  state.view = "auth"; // a load answering after this one is not drawn over the form
   setGym(false);
   $("#tabbar").hidden = true;
   app.innerHTML = `
@@ -299,10 +300,28 @@ function daySeen(date, today) {
   return dayCache.get(date) || null;
 }
 
+// A write that does not reload the day changes the copies kept too (fn edits one), so the next arrival
+// does not draw the old value for a moment. date null: every day kept; fn null: they are dropped.
+function dayCachePatch(date, fn) {
+  const user = state.me?.username || "";
+  if (dayCacheUser !== user) return;
+  for (const [d, c] of dayCache) {
+    if (date && d !== date) continue;
+    if (!fn) { dayCache.delete(d); continue; }
+    fn(c.data);
+    c.json = JSON.stringify([c.data, JSON.parse(c.json)[1]]);
+  }
+  const stored = readStored("day", null);
+  if (!stored || (date && stored.date !== date)) return;
+  if (!fn) { try { localStorage.removeItem(userKey("day")); } catch { /* ignore */ } return; }
+  fn(stored);
+  store("day", stored);
+}
+
 async function loadDay() {
   leaveScreenHash();
   showTabs("day");
-  const today = isoDate(new Date()), date = state.day, seq = ++daySeq;
+  const today = isoDate(new Date()), date = state.day, seq = ++daySeq, user = state.me?.username || "";
   // On the day already shown (a refresh after a write) the screen stays until the answer: an older
   // copy drawn over it would bring back for a moment what was just changed.
   const arriving = state.view !== "day" || state.dayData?.date !== date;
@@ -316,6 +335,7 @@ async function loadDay() {
   try {
     const [dayData, streaks] = await Promise.all([api(`/api/day?date=${date}`), api("/api/streaks").catch(() => null)]);
     const json = JSON.stringify([dayData, streaks]);
+    if ((state.me?.username || "") !== user) return; // signed out meanwhile: not kept for the next one
     dayCache.set(dayData.date, { data: dayData, json });
     if (dayData.date === today) { store("day", dayData); wkForgetIfGone(dayData); }
     if (seq !== daySeq || state.view !== "day") return;
@@ -330,7 +350,12 @@ async function loadDay() {
   } catch (err) {
     if (err.status === 401) return renderAuth();
     if (seq !== daySeq || state.view !== "day") return;
-    if (seen && err.status === 0) return; // the copy drawn stays; the banner says there is no network
+    if (seen && err.status === 0) {
+      // The copy drawn stays, the banner says there is no network; a refresh after a write queued
+      // offline draws it over the copy kept, with the queue.
+      if (!arriving && date === today) { state.dayData = dayWithQueue(seen.data); renderDay(); }
+      return;
+    }
     const cached = err.status === 0 && date === today ? readStored("day", null) : null;
     if (cached?.date === today) {
       state.dayData = dayWithQueue(cached);
@@ -692,6 +717,7 @@ async function addWater(delta) {
     const r = await quickWrite("/api/water", { method: "POST", json: { delta_ml: delta }, label: `вода ${delta > 0 ? "+" : "−"}${Math.abs(delta)} мл` });
     const w = state.dayData.water;
     state.dayData.water = r.queued ? { ...w, ml: Math.max(0, Math.min(10000, w.ml + delta)) } : r;
+    if (!r.queued) dayCachePatch(state.dayData.date, (d) => { d.water = r; }); // a queued glass comes with the queue
     const y = window.scrollY;
     renderDay();
     window.scrollTo(0, y);
@@ -1361,6 +1387,7 @@ async function saveMeasures(btn) {
   btn.disabled = true;
   try {
     state.measures = await api("/api/measurements", { method: "PUT", json: { date: $("#meas-date").value || undefined, values } });
+    gymOverviewPatch("measurements", state.measures);
     closeSheet();
     toast("Замеры записаны");
     if (state.view === "reports" && state.stats) renderStats();
@@ -2761,6 +2788,7 @@ async function decideAction(card, accept) {
     if (a?.status === "done") {
       // The diary and the norm changed underneath: the other tabs load fresh, the header numbers too.
       state.dayData = null; state.stats = null; state.profile = null;
+      dayCachePatch(null, null); gymOverviewPatch(null);
       api("/api/me").then((me) => (state.me = me)).catch(() => {});
       if (a.type === "save_program") toast(a.summary?.edit ? "Программа изменена" : "Программа сохранена. Она на вкладке „Тренировки“");
       if (a.type === "log_workout" && m.merged_into) toast("Добавлено к тренировке, записанной в приложении");
@@ -4144,8 +4172,13 @@ async function finishWorkout(btn) {
     return toast("Нет сети — подходы ещё не отправлены. Заверши, когда появится связь");
   }
   try {
-    const res = await api(`/api/workouts/${wk.id}/finish`, { method: "POST", json: kcal ? { kcal } : {} });
+    const id = wk.id;
+    const res = await api(`/api/workouts/${id}/finish`, { method: "POST", json: kcal ? { kcal } : {} });
     wkDrop();
+    // The diary's copies still have it going on, and the banner reads them first.
+    const done = (d) => d?.workouts?.forEach((w) => { if (w.id === id) w.in_progress = false; });
+    done(state.dayData);
+    dayCachePatch(null, done);
     closeSheet();
     state.day = res.day || isoDate(new Date());
     wkAfterExit = res.deleted ? () => toast("Тренировка без подходов не сохранена") : () => openWorkoutSummary(res);
