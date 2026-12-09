@@ -3,7 +3,7 @@
 // writes (app.js). The API is never cached here.
 // The exercises' photos never change under a name: the copy seen once is used first, so a card
 // opens in a gym with no signal, and they outlive a new shell.
-const CACHE = "food-shell-v45";
+const CACHE = "food-shell-v46";
 const PHOTOS = "food-ex-v1";
 const SHELL = ["/", "/static/gym.js", "/static/app.js", "/static/style.css", "/static/gym.css", "/manifest.webmanifest", "/static/icons/icon.svg", "/static/icons/icon-192.png"];
 

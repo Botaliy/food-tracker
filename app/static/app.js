@@ -282,28 +282,62 @@ function renderAuth(error = "") {
 
 // ---------- day view ----------
 
+// The days seen in this session, as the server answered (date → { data, json }): arriving at a day
+// draws it at once from here, and the fresh answer repaints it only when it differs. Today's is kept
+// on this device too (store("day")), so the first screen after a restart is instant.
+const dayCache = new Map();
+let dayCacheUser = null;
+let daySeq = 0; // the newest loadDay: an older answer that comes later is dropped
+
+function daySeen(date, today) {
+  const user = state.me?.username || "";
+  if (dayCacheUser !== user) { dayCacheUser = user; dayCache.clear(); }
+  if (!dayCache.has(date) && date === today) {
+    const stored = readStored("day", null);
+    if (stored?.date === today) dayCache.set(date, { data: stored, json: JSON.stringify([stored, null]) });
+  }
+  return dayCache.get(date) || null;
+}
+
 async function loadDay() {
   leaveScreenHash();
   showTabs("day");
-  showSkeleton("day");
+  const today = isoDate(new Date()), date = state.day, seq = ++daySeq;
+  // On the day already shown (a refresh after a write) the screen stays until the answer: an older
+  // copy drawn over it would bring back for a moment what was just changed.
+  const arriving = state.view !== "day" || state.dayData?.date !== date;
+  const seen = daySeen(date, today);
+  if (arriving && !seen) showSkeleton("day");
   state.view = "day";
-  const today = isoDate(new Date());
-  try {
-    const [dayData, streaks] = await Promise.all([api(`/api/day?date=${state.day}`), api("/api/streaks").catch(() => null)]);
-    if (dayData.date === today) { store("day", dayData); wkForgetIfGone(dayData); }
-    state.dayData = dayData.date === today ? dayWithQueue(dayData) : dayData;
-    state.streaks = streaks;
+  if (arriving && seen) {
+    state.dayData = date === today ? dayWithQueue(seen.data) : structuredClone(seen.data);
     renderDay();
+  }
+  try {
+    const [dayData, streaks] = await Promise.all([api(`/api/day?date=${date}`), api("/api/streaks").catch(() => null)]);
+    const json = JSON.stringify([dayData, streaks]);
+    dayCache.set(dayData.date, { data: dayData, json });
+    if (dayData.date === today) { store("day", dayData); wkForgetIfGone(dayData); }
+    if (seq !== daySeq || state.view !== "day") return;
+    state.streaks = streaks;
+    // Drawn from the same answer already: nothing to repaint.
+    if (!(arriving && seen && json === seen.json)) {
+      state.dayData = dayData.date === today ? dayWithQueue(dayData) : dayData;
+      renderDay();
+    }
     celebrate(dayData.streaks);
     if (dayData.date === today) checkBadges();
   } catch (err) {
     if (err.status === 401) return renderAuth();
-    const cached = err.status === 0 && state.day === today ? readStored("day", null) : null;
+    if (seq !== daySeq || state.view !== "day") return;
+    if (seen && err.status === 0) return; // the copy drawn stays; the banner says there is no network
+    const cached = err.status === 0 && date === today ? readStored("day", null) : null;
     if (cached?.date === today) {
       state.dayData = dayWithQueue(cached);
       renderDay();
       return;
     }
+    if (!arriving && err.status === 0) return;
     app.innerHTML = `<div id="net-slot">${netBannerHtml()}</div><div class="card error">${esc(err.message)}</div>`;
   }
 }
