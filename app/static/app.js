@@ -129,6 +129,7 @@ async function doFlush() {
   if (!sent) return;
   if (state.view === "day") loadDay();
   else if (state.view === "reports") loadStats();
+  else if (state.view === "training" && !gymEdShown()) loadTraining(state.gymTab); // «Подходы за день» sent
 }
 window.addEventListener("online", () => { updateNetBanner(); flushQueue(); });
 window.addEventListener("offline", updateNetBanner);
@@ -879,7 +880,7 @@ function activityLine(a) {
 const workoutText = (w) => [esc(w.kind), `${r0(w.minutes)}\u00a0мин`, w.distance_km != null && `${gFmt(w.distance_km)}\u00a0км`,
   w.kcal != null && `${fmtInt(w.kcal)}\u00a0ккал`, w.avg_hr != null && `пульс\u00a0${r0(w.avg_hr)}`].filter(Boolean).join(" · ");
 const workoutSetsText = (w) => [esc(w.kind), `${w.exercises_count}\u00a0упр.`, `${w.sets_count}\u00a0${plural(w.sets_count, "подход", "подхода", "подходов")}`,
-  `${r0(w.minutes)}\u00a0мин`, w.kcal != null && `${fmtInt(w.kcal)}\u00a0ккал`].filter(Boolean).join(" · ");
+  w.minutes > 0 && `${r0(w.minutes)}\u00a0мин`, w.kcal != null && `${fmtInt(w.kcal)}\u00a0ккал`].filter(Boolean).join(" · ");
 function workoutLines(list, bannerShown = false) {
   list = bannerShown ? list.filter((w) => !w.in_progress) : list;
   if (!list.length) return "";
@@ -4238,7 +4239,7 @@ async function openWorkoutLog(id) {
   const w = logShown;
   openSheet(`
     <div class="row between"><h2>${esc(w.kind)}</h2><button class="ghost" data-close aria-label="Закрыть">${ICONS.close}</button></div>
-    <p class="muted small">${[shortDate(w.day), w.time, `${r0(w.minutes)} мин`, w.distance_km != null && `${gFmt(w.distance_km)} км`,
+    <p class="muted small">${[shortDate(w.day), w.time, w.minutes > 0 && `${r0(w.minutes)} мин`, w.distance_km != null && `${gFmt(w.distance_km)} км`,
       w.kcal != null && `${fmtInt(w.kcal)} ккал`, w.avg_hr != null && `пульс ${r0(w.avg_hr)}`].filter(Boolean).join(" · ")}${w.source === "watch" ? ' <span class="badge">с часов</span>' : ""}</p>
     ${w.exercises.map((x) => `<div class="wl-ex"><b data-ex-card="${x.exercise.id}" data-ex-name="${esc(x.exercise.name)}" data-ex-measure="${x.exercise.measure}" role="button" tabindex="0">${esc(x.exercise.name)}</b>${x.skipped ? ' <span class="badge">пропущено</span>' : ""}
       ${x.sets.length ? `<div class="wk-sets">${x.sets.map((st, i) => `<button class="wk-set" data-log-set="${x.id}" data-key="${esc(st.client_key)}">

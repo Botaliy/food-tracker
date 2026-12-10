@@ -8,6 +8,7 @@ app's offline queue: a workout already started can be logged without a connectio
 import logging
 from datetime import UTC, date, datetime, timedelta
 from typing import Literal
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
@@ -224,7 +225,7 @@ def _previous(db: Session, w: Workout, exercise_id: int) -> tuple[list[dict], st
     we = db.scalar(
         select(WorkoutExercise).join(Workout, Workout.id == WorkoutExercise.workout_id)
         .where(Workout.user_id == w.user_id, Workout.in_progress.is_(False), Workout.id < w.id,
-               WorkoutExercise.exercise_id == exercise_id,
+               Workout.source != tr.QUICK, WorkoutExercise.exercise_id == exercise_id,
                exists().where(WorkoutSet.workout_exercise_id == WorkoutExercise.id))
         .order_by(Workout.id.desc(), WorkoutExercise.id.desc()).limit(1)
     )
@@ -397,7 +398,7 @@ def current_workout(user: User = Depends(auth.current_user), db: Session = Depen
 def last_workouts(limit: int = Query(5, ge=1, le=20), user: User = Depends(auth.current_user),
                   db: Session = Depends(get_db)):
     """Finished workouts with exercises, newest first: what «Повторить» offers."""
-    rows = tr.finished_workouts(db, user.id, limit, with_exercises=True)
+    rows = tr.finished_workouts(db, user.id, limit, with_exercises=True, quick=False)
     return [{"id": w.id, "day": w.day.isoformat(), "kind": w.kind, "minutes": w.minutes,
              "sets_count": sum(len(e.sets) for e in w.exercises),
              "exercises": [e.exercise.name for e in w.exercises]} for w in rows]
@@ -418,6 +419,7 @@ def training_overview(user: User = Depends(auth.current_user), db: Session = Dep
         "summary": lambda: tr.training_summary(db, user),
         "measurements": lambda: tr.measurements_dict(db, user.id),
         "stats": lambda: tr.stats(db, user),
+        "quick": lambda: quick_today(user, db),
     }
     out = {}
     for name, block in blocks.items():
@@ -580,3 +582,123 @@ def finish_workout(workout_id: int, body: FinishIn | None = None, user: User = D
     tr.absorb_external(db, w)
     db.commit()
     return _full(db, w)
+
+
+# ---------- «Записать подход»: one set now, no workout started ----------
+
+QUICK_RECENT_DAYS = 30
+QUICK_RECENT = 6
+
+
+class QuickSetIn(BaseModel):
+    exercise_id: int
+    weight_kg: float | None = Field(None, ge=0, le=1000)
+    reps: int | None = Field(None, ge=0, le=1000)
+    seconds: int | None = Field(None, ge=0, le=86400)
+    distance_km: float | None = Field(None, ge=0, le=1000)
+    at: datetime | None = None  # when it was done: a write queued offline is sent later
+
+    @field_validator("at")
+    @classmethod
+    def _utc(cls, v):
+        return SetIn._utc(v)
+
+
+def _quick_workout(db: Session, user: User, day: date) -> Workout | None:
+    return db.scalar(select(Workout).where(Workout.user_id == user.id, Workout.day == day, Workout.source == tr.QUICK)
+                     .order_by(Workout.id).limit(1))
+
+
+def _quick_set_dict(s: WorkoutSet) -> dict:
+    return {"client_key": s.client_key, "weight_kg": s.weight_kg, "reps": s.reps, "seconds": s.seconds,
+            "distance_km": s.distance_km, "at": _utc_iso(s.finished_at)}
+
+
+@router.get("/quick-sets")
+def quick_today(user: User = Depends(auth.current_user), db: Session = Depends(get_db)):
+    """Today's logged sets per exercise, and the exercises logged so lately (latest first) with the
+    last set's values: the one-tap buttons."""
+    today = diary.today(user)
+    w = _quick_workout(db, user, today)
+    rows = db.scalars(
+        select(WorkoutSet).join(WorkoutExercise, WorkoutExercise.id == WorkoutSet.workout_exercise_id)
+        .join(Workout, Workout.id == WorkoutExercise.workout_id)
+        .where(Workout.user_id == user.id, Workout.source == tr.QUICK,
+               Workout.day >= today - timedelta(days=QUICK_RECENT_DAYS - 1))
+        .order_by(WorkoutSet.finished_at.desc(), WorkoutSet.id.desc())).all()
+    recent: dict[int, dict] = {}
+    for s in rows:
+        e = s.workout_exercise.exercise
+        if e.id not in recent and len(recent) < QUICK_RECENT:
+            recent[e.id] = {"exercise": _exercise_dict(e), "last": _quick_set_dict(s)}
+    return {"day": today.isoformat(), "workout_id": w.id if w else None,
+            "exercises": [{"exercise": _exercise_dict(we.exercise), "sets": [_quick_set_dict(s) for s in we.sets]}
+                          for we in (w.exercises if w else []) if we.sets],
+            "recent": list(recent.values())}
+
+
+@router.put("/quick-sets/{client_key}")
+def put_quick_set(client_key: str, body: QuickSetIn, user: User = Depends(auth.current_user),
+                  db: Session = Depends(get_db)):
+    """One set into the day's QUICK workout, made the first time. The key is the client's, so a
+    retried request (the offline queue) answers with the set already there."""
+    key = _checked_key(client_key)
+    if not any(v for v in (body.reps, body.seconds, body.distance_km)):
+        raise HTTPException(status_code=400, detail="Укажи повторы, время или дистанцию")
+    e = _exercise(db, user, body.exercise_id)
+    now = utcnow()
+    at = min(body.at, now) if body.at is not None else now
+    day = diary.local_day(at, user.timezone)
+    hhmm = at.replace(tzinfo=UTC).astimezone(ZoneInfo(user.timezone)).strftime("%H:%M")
+    for attempt in range(2):
+        s = db.scalar(select(WorkoutSet).where(WorkoutSet.client_key == key))
+        if s is not None:
+            if _set_owner(db, s) != user.id:
+                raise HTTPException(status_code=404, detail="Подход не найден")
+            return {**_quick_set_dict(s), "exercise_id": s.workout_exercise.exercise_id}
+        w = _quick_workout(db, user, day)
+        if w is None:
+            w = Workout(user_id=user.id, day=day, started=hhmm, kind=tr.QUICK_KIND, minutes=0, in_progress=False,
+                        source=tr.QUICK, started_at=at, finished_at=at)
+            db.add(w)
+        we = next((x for x in w.exercises if x.exercise_id == e.id), None)
+        if we is None:
+            if len(w.exercises) >= MAX_EXERCISES:
+                raise HTTPException(status_code=400, detail=f"Не больше {MAX_EXERCISES} упражнений за день")
+            we = _add_exercise(w, e, {}, max((x.position for x in w.exercises), default=-1) + 1)
+        we.sets.append(s := WorkoutSet(client_key=key, set_no=len(we.sets) + 1, finished_at=at, weight_kg=body.weight_kg,
+                                       reps=body.reps, seconds=body.seconds, distance_km=body.distance_km))
+        if at < (w.started_at or at):
+            w.started_at, w.started = at, hhmm
+        w.finished_at = max(w.finished_at or at, at)
+        try:
+            db.commit()
+            break
+        except IntegrityError:  # a parallel retry with the same key got there first
+            db.rollback()
+            if attempt:
+                raise
+    return {**_quick_set_dict(s), "exercise_id": e.id}
+
+
+@router.delete("/quick-sets/{client_key}")
+def delete_quick_set(client_key: str, user: User = Depends(auth.current_user), db: Session = Depends(get_db)):
+    """The set goes, its exercise with it when it was the last, and the day's record when nothing is
+    left. Gone already is fine: a retried delete must not fail."""
+    key = _checked_key(client_key)
+    s = db.scalar(select(WorkoutSet).where(WorkoutSet.client_key == key))
+    if s is None or _set_owner(db, s) != user.id:
+        return {"ok": True}
+    we = s.workout_exercise
+    w = we.workout
+    if w.source != tr.QUICK:
+        raise HTTPException(status_code=404, detail="Подход не найден")
+    we.sets.remove(s)
+    for i, x in enumerate(we.sets, 1):
+        x.set_no = i
+    if not we.sets:
+        w.exercises.remove(we)
+    if not w.exercises:
+        db.delete(w)
+    db.commit()
+    return {"ok": True}

@@ -430,3 +430,12 @@ button.sh-btn.danger { color: var(--danger); background: none; }
   .wkf .wkf-2nd { height: 52px; }
   .wkf-pair .wkf-2nd { font-size: 15px; }
 }
+
+/* «Подходы за день»: sets logged one by one through the day, no workout started */
+.gqs { display: grid; gap: 10px; }
+.gqs > p { margin: 0; }
+.gqs-ex + .gqs-ex { border-top: 1px solid var(--line); padding-top: 10px; }
+.gqs-ex .wk-sets { margin-top: 6px; }
+.gqs-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.gqs-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; font-weight: 600; }
+.gqs-chip .ic { width: 16px; height: 16px; }

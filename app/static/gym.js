@@ -85,7 +85,7 @@ function gymRecent(list) {
 let gymOverview = null; // { user, data, json }
 let gymListsUser = null; // whose lists state.gymPg, state.gymEx and gymProgSeen hold
 let gymLoadSeq = 0; // the newest loadTraining: an older answer that comes later is dropped
-const GYM_BLOCKS = [["cur", "current"], ["prog", "program"], ["last", "last"], ["sum", "summary"], ["meas", "measurements"], ["st", "stats"]];
+const GYM_BLOCKS = [["cur", "current"], ["prog", "program"], ["last", "last"], ["sum", "summary"], ["meas", "measurements"], ["st", "stats"], ["quick", "quick"]];
 
 // A write that does not reload the mode changes the kept answer too, so the next entry does not draw
 // the old value for a moment. Without a block's name the whole answer is dropped.
@@ -110,6 +110,7 @@ function gymOverviewSeen() {
 function gymBlocks(data, local = false) {
   const r = Object.fromEntries(GYM_BLOCKS.map(([k, name]) => {
     const b = data[name];
+    if (b === undefined && name === "quick") return [k, { status: "fulfilled", value: null }]; // an answer kept from before it came
     return [k, b && "value" in b ? { status: "fulfilled", value: b.value } : { status: "rejected", reason: new ApiError(b?.status ?? 500, b?.error || "Не удалось загрузить") }];
   }));
   if (local) r.cur = { status: "local" };
@@ -137,6 +138,8 @@ function gymApply(r, fresh) {
   state.training = sum.status === "fulfilled" ? sum.value : null;
   if (meas.status === "fulfilled") state.measures = meas.value;
   state.gymStats = st.status === "fulfilled" ? st.value : null;
+  // The day's sets: a fresh answer for another day (past midnight) starts empty, the local ones stay till then.
+  if (r.quick.status === "fulfilled") state.gymQuick = r.quick.value;
   state.trainingTab = r;
 }
 
@@ -265,6 +268,7 @@ function renderTraining() {
         <li>Отмечай подходы: секундомер и отдых считаются сами</li>
         <li>После — разбор с коучем и прогресс здесь</li></ol></div>` : ""}
       <div id="wk-prog">${wkProg ? programCard() : prog.status === "fulfilled" ? gymProgNew() : gymFailed(prog)}</div>
+      ${w ? "" : `<div id="gqs">${gqsCard()}</div>`}
       <div class="wk-quick">
         <button class="with-ico" data-wk-new>${ICONS.plus}<span>Пустая тренировка</span></button>
         <button class="with-ico" data-wk-coach-today>${ICONS.chat}<span>Тренировка на сегодня от коуча</span></button>
@@ -1176,6 +1180,7 @@ document.getElementById("app").addEventListener("click", (e) => {
     if (box && state.gymStats) box.innerHTML = gstWeeksChart(state.gymStats.weeks, state.gymStatMode);
     return;
   }
+  if (gqsClick(t)) return;
   if (t.closest("[data-wk-new]")) return startWorkout({}, t.closest("button"));
   if (t.closest("[data-wk-coach-today]")) return openCoachWith("Дай тренировку на сегодня", true);
   if (t.closest("[data-gst-coach]")) return openCoachWith("Разбери мой прогресс в тренировках: что растёт, что стоит на месте и что поменять", true, "analysis");
@@ -1225,6 +1230,7 @@ document.getElementById("sheet-body").addEventListener("click", (e) => {
     if (t.closest("[data-ged-fresh]")) { gymEdDropDraft(fresh.id); return gymEdStart(fresh, from); }
     return gymEdStart({ ...saved.ed, id: fresh.id, base: fresh.base }, from);
   }
+  if (gqsSheetClick(t)) return;
   if (!gymEd) return;
   const rest = t.closest("[data-ged-rest]");
   if (rest) {
@@ -1249,6 +1255,11 @@ document.getElementById("sheet-body").addEventListener("click", (e) => {
 });
 
 document.getElementById("sheet-body").addEventListener("input", (e) => {
+  if (e.target.id === "gqs-q" && gqsPick) {
+    const q = e.target.value.trim();
+    if (q !== gqsPick.q) { Object.assign(gqsPick, { q, error: "" }); gqsLoad(q); }
+    return;
+  }
   if (e.target.id !== "gpk-q" || !gymPick) return;
   const q = e.target.value.trim();
   if (q === gymPick.q) return;
@@ -1304,3 +1315,168 @@ window.addEventListener("popstate", () => {
 window.addEventListener("popstate", () => {
   if (location.hash === "#training" && state.me && ["day", "reports", "coach"].includes(state.view)) loadTraining();
 });
+
+
+// ---------- «Подходы за день»: one set logged now (a pull-up every hour), no workout started ----------
+// The server keeps them in one finished record of the day (source quick). Written through the offline
+// queue by the client's key, so a set logged without a connection is sent later with its own time.
+
+const GQS_RECENT = 6;
+let gqsPick = null; // the sheet: { q, list, error, ex } — ex: the exercise picked, its fields shown
+
+// The day's sets as the screen holds them: a new day (the phone's) starts empty until the server says.
+function gqsState() {
+  const q = state.gymQuick;
+  return q && q.day === gymToday() ? q : { day: gymToday(), exercises: [], recent: q?.recent || [] };
+}
+
+const gqsValue = (m, v) => (m === "weight_reps" && v.weight_kg ? `${dec(v.weight_kg)}×${v.reps}` : setText(m, v));
+const gqsTime = (iso) => (iso ? new Date(iso).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" }) : "");
+
+function gqsTotal(m, sets) {
+  if (m === "weight_reps" || m === "reps") { const n = sets.reduce((a, x) => a + (x.reps || 0), 0); return `${n} ${plural(n, "повтор", "повтора", "повторов")}`; }
+  if (m === "time") return clock(sets.reduce((a, x) => a + (x.seconds || 0), 0) * 1000);
+  const km = sets.reduce((a, x) => a + (x.distance_km || 0), 0);
+  return km ? `${dec(km)} км` : `${r0(sets.reduce((a, x) => a + (x.seconds || 0), 0) / 60)} мин`;
+}
+
+function gqsCard() {
+  const q = gqsState();
+  const today = q.exercises.map((x) => {
+    const m = x.exercise.measure;
+    return `<div class="gqs-ex"><div class="row between"><b>${esc(x.exercise.name)}</b><span class="muted small">${x.sets.length} ${setsWord(x.sets.length)} · ${gqsTotal(m, x.sets)}</span></div>
+      <div class="wk-sets">${x.sets.map((st) => `<button class="wk-set${st.queued ? " queued" : ""}" data-gqs-del="${esc(st.client_key)}" aria-label="Удалить подход ${esc(gqsValue(m, st))} в ${gqsTime(st.at)}">
+        <span class="muted">${gqsTime(st.at)}</span> ${gqsValue(m, st)}</button>`).join("")}</div></div>`;
+  }).join("");
+  const chips = q.recent.slice(0, GQS_RECENT).map((r) => `<button class="chip-btn gqs-chip" data-gqs-again="${r.exercise.id}">${ICONS.plus}<span>${esc(r.exercise.name)} · ${gqsValue(r.exercise.measure, r.last)}</span></button>`).join("");
+  return `<div class="card gqs">
+    <div class="row between"><b>Подходы за день</b><span class="muted small">без тренировки</span></div>
+    ${today || (chips ? "" : '<p class="muted small">Подтянулся или отжался между делами — запиши подход, тренировку начинать не нужно.</p>')}
+    ${chips ? `<div class="gqs-chips">${chips}</div>` : ""}
+    <button class="block with-ico" data-gqs-new>${ICONS.plus}<span>Записать подход</span></button>
+  </div>`;
+}
+
+function gqsPaint() {
+  const box = document.getElementById("gqs");
+  if (box) box.innerHTML = gqsCard();
+}
+
+// What the screen and the kept overview hold after a write; the server's answer replaces it on the next load.
+function gqsSave(q) {
+  state.gymQuick = q;
+  gymOverviewPatch("quick", q);
+  gqsPaint();
+}
+
+async function gqsLog(exercise, values) {
+  const key = newKey(), at = new Date().toISOString();
+  const set = { client_key: key, weight_kg: values.weight_kg ?? null, reps: values.reps ?? null, seconds: values.seconds ?? null,
+    distance_km: values.distance_km ?? null, at };
+  let r;
+  try {
+    r = await quickWrite(`/api/quick-sets/${key}`, { method: "PUT", json: { exercise_id: exercise.id, ...values, at },
+      label: `подход «${exercise.name}»`, inOrder: true });
+  } catch (err) {
+    if (err.status === 401) return renderAuth();
+    return toast(err.message);
+  }
+  if (r.queued) set.queued = true;
+  const q = structuredClone(gqsState());
+  const row = q.exercises.find((x) => x.exercise.id === exercise.id);
+  if (row) row.sets.push(set); else q.exercises.push({ exercise, sets: [set] });
+  q.recent = [{ exercise, last: set }, ...q.recent.filter((x) => x.exercise.id !== exercise.id)].slice(0, GQS_RECENT);
+  gqsSave(q);
+  toast(`Записал: ${exercise.name}, ${gqsValue(exercise.measure, set)}`, { label: "Отменить", run: () => gqsDelete(key, true) });
+}
+
+async function gqsDelete(key, sure = false) {
+  if (!sure && !confirm("Удалить этот подход?")) return;
+  try {
+    await quickWrite(`/api/quick-sets/${key}`, { method: "DELETE", label: "удаление подхода", inOrder: true, quiet: true });
+  } catch (err) {
+    if (err.status === 401) return renderAuth();
+    return toast(err.message);
+  }
+  const q = structuredClone(gqsState());
+  for (const x of q.exercises) x.sets = x.sets.filter((st) => st.client_key !== key);
+  q.exercises = q.exercises.filter((x) => x.sets.length);
+  gqsSave(q);
+}
+
+// ---- the sheet: an exercise from the catalog, then its value ----
+
+function gqsOpen(exercise = null) {
+  gqsPick = { q: "", muscle: "", list: state.gymEx?.list && !state.gymEx.q ? state.gymEx.list : null, error: "", ex: null };
+  if (exercise) return gqsFields(exercise);
+  openSheet(`<div class="row between"><h2>Записать подход</h2><button class="ghost" data-close aria-label="Закрыть">${ICONS.close}</button></div>
+    <span class="search-field">${ICONS.search}<input id="gqs-q" type="search" placeholder="Найти упражнение" aria-label="Найти упражнение" autocomplete="off" enterkeyhint="search"></span>
+    <div id="gqs-list">${gymExListHtml(gqsPick, "data-gqs-pick", ICONS.right)}</div>`);
+  gqsLoad("");
+}
+
+function gqsLoad(q) {
+  clearTimeout(gymPickTimer);
+  const pick = gqsPick;
+  gymPickTimer = setTimeout(async () => {
+    try {
+      const found = await api(`/api/exercises?q=${encodeURIComponent(q)}`);
+      if (gqsPick !== pick || pick.q !== q) return;
+      Object.assign(pick, { list: found, error: "" });
+    } catch (err) {
+      if (gqsPick !== pick || pick.q !== q) return;
+      if (err.status === 401) { closeSheet(); return renderAuth(); }
+      if (pick.list && !q) return; // the list kept stays
+      pick.error = gymFail(err, "список");
+    }
+    const box = document.getElementById("gqs-list");
+    if (box && !pick.ex) box.innerHTML = gymExListHtml(pick, "data-gqs-pick", ICONS.right);
+  }, q ? 250 : 0);
+}
+
+// The value, from this exercise's last logged set (else one rep, or the usual 30 s).
+function gqsFields(exercise) {
+  gqsPick.ex = exercise;
+  const last = gqsState().recent.find((x) => x.exercise.id === exercise.id)?.last;
+  const v = last || { reps: 1, seconds: exercise.measure === "time" ? 30 : null };
+  openSheet(`<div class="row between"><h2>${esc(exercise.name)}</h2><button class="ghost" data-close aria-label="Закрыть">${ICONS.close}</button></div>
+    <div class="wkf-entry gqs-entry">${entryFields(exercise.measure, v)}</div>
+    <button class="primary block" data-gqs-save style="margin-top:14px">Записать</button>`);
+}
+
+function gqsClick(t) {
+  if (t.closest("[data-gqs-new]")) { gqsOpen(); return true; }
+  const again = t.closest("[data-gqs-again]");
+  if (again) {
+    const r = gqsState().recent.find((x) => x.exercise.id === Number(again.dataset.gqsAgain));
+    if (r) {
+      const { weight_kg, reps, seconds, distance_km } = r.last;
+      gqsLog(r.exercise, { weight_kg, reps, seconds, distance_km });
+    }
+    return true;
+  }
+  const del = t.closest("[data-gqs-del]");
+  if (del) { gqsDelete(del.dataset.gqsDel); return true; }
+  return false;
+}
+
+function gqsSheetClick(t) {
+  if (!gqsPick) return false;
+  const pick = t.closest("[data-gqs-pick]");
+  if (pick) {
+    const e = gqsPick.list?.find((x) => x.id === Number(pick.dataset.gqsPick));
+    if (e) gqsFields(e);
+    return true;
+  }
+  const save = t.closest("[data-gqs-save]");
+  if (save && gqsPick.ex) {
+    const values = readEntry(sheetBody, gqsPick.ex.measure);
+    if (!values) return true;
+    const ex = gqsPick.ex;
+    gqsPick = null;
+    closeSheet();
+    gqsLog(ex, values);
+    return true;
+  }
+  return false;
+}

@@ -72,7 +72,8 @@ server = MCPServer(
 )
 HEALTH_NOTE = "шаги и активные ккал за день — из Apple Health (или подтверждены в чате с коучем)"
 WORKOUT_SOURCES = {"watch": "с часов через Apple Health", "manual": "записана в приложении по подходам",
-                   "coach": "записана через чат с коучем"}
+                   "coach": "записана через чат с коучем",
+                   "quick": "отдельные подходы в течение дня, без тренировки (длительности нет)"}
 READ = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False)
 
 

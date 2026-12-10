@@ -22,6 +22,12 @@ from app.models import (Exercise, Measurement, Program, ProgramDay, ProgramExerc
 
 # The weight step per equipment; 0 (anything else) = no automatic increase.
 STEP = {"штанга": 2.5, "тренажёр": 2.5, "гантели": 2.0}
+# Sets logged one by one through the day («Записать подход», no workout started): one finished workout
+# per day with this source. Its sets count for the exercise's history, records and muscles, but it is
+# no workout of its own: not counted in the weeks or the streak, never glued to a watch's record, and
+# not what a program's next weight or «Повторить» goes by.
+QUICK = "quick"
+QUICK_KIND = "Подходы за день"
 DEFAULT_REST_S = 90
 
 
@@ -281,8 +287,8 @@ def last_sets(db: Session, user_id: int, exercise_id: int) -> list[WorkoutSet]:
     """This exercise's sets in the user's last finished workout that had any."""
     we = db.scalar(
         select(WorkoutExercise).join(Workout, Workout.id == WorkoutExercise.workout_id)
-        .where(Workout.user_id == user_id, Workout.in_progress.is_(False), WorkoutExercise.exercise_id == exercise_id,
-               exists().where(WorkoutSet.workout_exercise_id == WorkoutExercise.id))
+        .where(Workout.user_id == user_id, Workout.in_progress.is_(False), Workout.source != QUICK,
+               WorkoutExercise.exercise_id == exercise_id, exists().where(WorkoutSet.workout_exercise_id == WorkoutExercise.id))
         .order_by(Workout.id.desc(), WorkoutExercise.id.desc()).limit(1)
     )
     return list(we.sets) if we is not None else []
@@ -575,10 +581,12 @@ def _compact(d: dict) -> dict:
 
 
 def finished_workouts(db: Session, user_id: int, limit: int, first: date | None = None, last: date | None = None,
-                      with_exercises: bool = False) -> list[Workout]:
+                      with_exercises: bool = False, quick: bool = True) -> list[Workout]:
     """Finished workouts, newest first, with their exercises and sets loaded. with_exercises: only those
-    with an exercise (a watch-only record has none)."""
+    with an exercise (a watch-only record has none). quick: with the days' logged sets (QUICK)."""
     q = select(Workout).where(Workout.user_id == user_id, Workout.in_progress.is_(False))
+    if not quick:
+        q = q.where(Workout.source != QUICK)
     if first is not None:
         q = q.where(Workout.day >= first)
     if last is not None:
@@ -767,8 +775,9 @@ def training_summary(db: Session, user: User) -> dict:
                                               Workout.day >= first_week, Workout.day <= today)
                         .options(selectinload(Workout.exercises).selectinload(WorkoutExercise.sets))):
         row = weeks[week_start(w.day)]
-        row["workouts"] += 1
-        row["minutes"] += w.minutes or 0
+        if w.source != QUICK:
+            row["workouts"] += 1
+            row["minutes"] += w.minutes or 0
         row["sets"] += sum(len(we.sets) for we in w.exercises)
     by_ex: dict[int, list] = {}
     for w, e, sets in _sessions(db, user.id, since=today - timedelta(days=SUMMARY_DAYS - 1)):
@@ -889,7 +898,8 @@ def stats(db: Session, user: User) -> dict:
     today = diary.today(user)
     since = today - timedelta(days=STATS_DAYS - 1)
     workouts = db.execute(select(Workout.day, Workout.minutes)
-                          .where(Workout.user_id == user.id, Workout.in_progress.is_(False), Workout.day >= since)).all()
+                          .where(Workout.user_id == user.id, Workout.in_progress.is_(False), Workout.source != QUICK,
+                                 Workout.day >= since)).all()
     return training_stats(today, [tuple(r) for r in workouts],
                           [(w.day, e, sets) for w, e, sets in _sessions(db, user.id, since=since)])
 
@@ -994,7 +1004,8 @@ def merge_external_outcome(db: Session, user: User, *, day: date, started: str |
             w.minutes, w.kind = minutes, kind
         return w, "updated"
     candidates = db.scalars(select(Workout).where(Workout.user_id == user.id, Workout.day == day,
-                                                  Workout.in_progress.is_(False), Workout.ext_key.is_(None), _has_sets())
+                                                  Workout.in_progress.is_(False), Workout.ext_key.is_(None),
+                                                  Workout.source != QUICK, _has_sets())
                             .order_by(Workout.id)).all()
     # Without a time the only workout of the day is taken for the same one, unless the record has
     # kilometres and that workout has none: a run typed to the coach is not the evening's gym session.
@@ -1022,7 +1033,8 @@ def absorb_external(db: Session, w: Workout) -> Workout | None:
     """The other way round, when a workout with sets is finished: an outside one (no sets) of the same
     day and time gives it its kcal, pulse and km and goes. At most one. No commit."""
     others = db.scalars(select(Workout).where(Workout.user_id == w.user_id, Workout.day == w.day, Workout.id != w.id,
-                                              Workout.in_progress.is_(False)).order_by(Workout.id)).all()
+                                              Workout.in_progress.is_(False), Workout.source != QUICK)
+                        .order_by(Workout.id)).all()
     with_sets = [o for o in others if any(we.sets for we in o.exercises)]
     outside = [o for o in others if o not in with_sets]
     ext = None
